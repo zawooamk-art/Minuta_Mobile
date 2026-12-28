@@ -65,7 +65,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   String _resultTitle = '';
   Map<String, dynamic>? _resultOutput;
-  List> _transcript = [];
+  List< ၊ Map ၊ < ၊ String, dynamic ၊ >> _transcript = [];
   int _resultDurationSec = 0;
 
   String tr(String en, String my) => _isMy ? my : en;
@@ -184,7 +184,7 @@ class _HomeScreenState extends State<HomeScreen> {
           setState(() {
             _resultTitle = (job['title'] ?? 'Minuta Note').toString();
             _resultOutput = Map<String, dynamic>.from(job['output'] ?? {});
-            _transcript = List>.from(
+            _transcript = List< ၊ Map ၊ < ၊ String, dynamic ၊ >>.from(
               (job['transcript'] as List? ?? []).map((e) => Map<String, dynamic>.from(e)),
             );
             _resultDurationSec = (job['duration_sec'] ?? 0) as int;
@@ -403,7 +403,7 @@ class ResultScreen extends StatelessWidget {
   final String title;
   final String durationText;
   final Map<String, dynamic> output;
-  final List> transcript;
+  final List< ၊ Map ၊ < ၊ String, dynamic ၊ >> transcript;
 
   const ResultScreen({
     super.key,
@@ -457,7 +457,7 @@ class ResultScreen extends StatelessWidget {
         }
         buf.writeln();
       }
-      final actions = List>.from(
+      final actions = List< ၊ Map ၊ < ၊ String, dynamic ၊ >>.from(
         (output['actionItems'] as List? ?? []).map((e) => Map<String, dynamic>.from(e)),
       );
       if (actions.isNotEmpty) {
@@ -475,7 +475,7 @@ class ResultScreen extends StatelessWidget {
     final summary = (output['summary'] ?? '').toString();
     final discussions = List<String>.from(output['discussions'] ?? []);
     final decisions = List<String>.from(output['decisions'] ?? []);
-    final actions = List>.from(
+    final actions = List< ၊ Map ၊ < ၊ String, dynamic ၊ >>.from(
       (output['actionItems'] as List? ?? []).map((e) => Map<String, dynamic>.from(e)),
     );
 
