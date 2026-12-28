@@ -39,8 +39,8 @@ class MinutaApiService {
 
   Future<String> createJob({
     required File audioFile,
-    required String mode, // 'meeting' | 'lecture' | 'summary'
-    required String language, // 'bilingual' | 'my' | 'en'
+    required String mode,
+    required String language,
   }) async {
     final req = http.MultipartRequest(
       'POST',
