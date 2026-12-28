@@ -113,7 +113,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   late final AnimationController _waveCtrl;
 
   bool _isMy = false;
-  String _backendUrl = 'https://minuta-backend-c96l.onrender.com';
+  String _backendUrl = 'https://minuta-mobile-backend.onrender.com';
   String _passcode = '';
   String _apiKey = '';
 
@@ -155,10 +155,17 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     super.dispose();
   }
 
+  String _cleanUrl(String raw) {
+    final s = raw.trim();
+    final md = RegExp(r'^\[[^\]]+\]\((https?://[^)]+)\)$').firstMatch(s);
+    if (md != null) return md.group(1)!.trim();
+    return s;
+  }
+
   Future<void> _loadPrefs() async {
     final p = await SharedPreferences.getInstance();
     setState(() {
-      _backendUrl = p.getString('backend_url') ?? _backendUrl;
+      _backendUrl = _cleanUrl(p.getString('backend_url') ?? _backendUrl);
       _passcode = p.getString('passcode') ?? '';
       _apiKey = p.getString('api_key') ?? '';
       _isMy = p.getBool('ui_is_my') ?? false;
@@ -384,12 +391,13 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                   flex: 2,
                   child: FilledButton(
                     onPressed: () async {
+                      final cleanedUrl = _cleanUrl(urlCtrl.text);
                       final p = await SharedPreferences.getInstance();
-                      await p.setString('backend_url', urlCtrl.text.trim());
+                      await p.setString('backend_url', cleanedUrl);
                       await p.setString('passcode', passCtrl.text.trim());
                       await p.setString('api_key', keyCtrl.text.trim());
                       setState(() {
-                        _backendUrl = urlCtrl.text.trim();
+                        _backendUrl = cleanedUrl;
                         _passcode = passCtrl.text.trim();
                         _apiKey = keyCtrl.text.trim();
                       });
@@ -1098,6 +1106,32 @@ class ResultScreen extends StatelessWidget {
           buf.writeln('• ${a['owner'] ?? '-'} — ${a['task'] ?? '-'} (${a['deadline'] ?? '-'})');
         }
       }
+    } else if (mode == 'lecture') {
+      final keyTerms = List<Map<String, dynamic>>.from(
+        (output['keyTerms'] as List? ?? []).map((e) => Map<String, dynamic>.from(e)),
+      );
+      if (keyTerms.isNotEmpty) {
+        buf.writeln(tr('KEY TERMS & DEFINITIONS', 'အဓိက ဝေါဟာရများ'));
+        for (final t in keyTerms) {
+          buf.writeln('• ${t['term'] ?? ''}: ${t['definition'] ?? ''}');
+        }
+        buf.writeln();
+      }
+      final examTips = List<String>.from(output['examTips'] ?? []);
+      if (examTips.isNotEmpty) {
+        buf.writeln(tr('EXAM TIPS & WATCH-OUTS', 'သတိထားရန် အချက်များ'));
+        for (final tip in examTips) {
+          buf.writeln('• $tip');
+        }
+        buf.writeln();
+      }
+      final selfCheck = List<String>.from(output['selfCheck'] ?? []);
+      if (selfCheck.isNotEmpty) {
+        buf.writeln(tr('QUICK SELF-CHECK', 'ပြန်လေ့ကျင့်ရန် မေးခွန်းများ'));
+        for (var i = 0; i < selfCheck.length; i++) {
+          buf.writeln('${i + 1}. ${selfCheck[i]}');
+        }
+      }
     }
     return buf.toString();
   }
@@ -1133,6 +1167,11 @@ class ResultScreen extends StatelessWidget {
     final actions = List<Map<String, dynamic>>.from(
       (output['actionItems'] as List? ?? []).map((e) => Map<String, dynamic>.from(e)),
     );
+    final keyTerms = List<Map<String, dynamic>>.from(
+      (output['keyTerms'] as List? ?? []).map((e) => Map<String, dynamic>.from(e)),
+    );
+    final examTips = List<String>.from(output['examTips'] ?? []);
+    final selfCheck = List<String>.from(output['selfCheck'] ?? []);
 
     return DefaultTabController(
       length: 2,
@@ -1233,7 +1272,7 @@ class ResultScreen extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            tr('EXECUTIVE SUMMARY', 'အနှစ်ချုပ်'),
+                            mode == 'lecture' ? tr('LECTURE OVERVIEW', 'သင်ခန်းစာ အနှစ်ချုပ်') : tr('EXECUTIVE SUMMARY', 'အနှစ်ချုပ်'),
                             style: brandText(size: 11, weight: FontWeight.w800, color: MinutaColors.indigo, letterSpacing: 0.7),
                           ),
                           const SizedBox(height: 8),
@@ -1270,6 +1309,108 @@ class ResultScreen extends StatelessWidget {
                                 ),
                               ),
                               Expanded(child: _buildTaggedText(d)),
+                            ],
+                          ),
+                        )),
+                    const SizedBox(height: 14),
+                  ],
+                  if (mode == 'lecture' && keyTerms.isNotEmpty) ...[
+                    Text(
+                      tr('KEY TERMS & DEFINITIONS', 'အဓိက ဝေါဟာရများ'),
+                      style: brandText(size: 11, weight: FontWeight.w800, color: MinutaColors.indigo, letterSpacing: 0.7),
+                    ),
+                    const SizedBox(height: 10),
+                    ...keyTerms.map((t) => Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.all(13),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: MinutaColors.border),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: MinutaColors.indigoSoft,
+                                  borderRadius: BorderRadius.circular(7),
+                                ),
+                                child: Text(
+                                  (t['term'] ?? '').toString(),
+                                  style: brandText(size: 12, weight: FontWeight.w700, color: MinutaColors.indigo),
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                (t['definition'] ?? '').toString(),
+                                style: myanmarBody(size: 13.5, color: const Color(0xFF334155)),
+                              ),
+                            ],
+                          ),
+                        )),
+                    const SizedBox(height: 14),
+                  ],
+                  if (mode == 'lecture' && examTips.isNotEmpty) ...[
+                    Text(
+                      tr('EXAM TIPS & WATCH-OUTS', 'သတိထားရန် အချက်များ'),
+                      style: brandText(size: 11, weight: FontWeight.w800, color: const Color(0xFFB45309), letterSpacing: 0.7),
+                    ),
+                    const SizedBox(height: 10),
+                    ...examTips.map((tip) => Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.all(13),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFFBEB),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: const Color(0xFFF59E0B).withValues(alpha: 0.35)),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Padding(
+                                padding: EdgeInsets.only(top: 2, right: 8),
+                                child: Icon(Icons.lightbulb_rounded, color: Color(0xFFD97706), size: 17),
+                              ),
+                              Expanded(child: Text(tip, style: myanmarBody(size: 13.5, color: const Color(0xFF78350F)))),
+                            ],
+                          ),
+                        )),
+                    const SizedBox(height: 14),
+                  ],
+                  if (mode == 'lecture' && selfCheck.isNotEmpty) ...[
+                    Text(
+                      tr('QUICK SELF-CHECK', 'ပြန်လေ့ကျင့်ရန် မေးခွန်းများ'),
+                      style: brandText(size: 11, weight: FontWeight.w800, color: MinutaColors.emerald, letterSpacing: 0.7),
+                    ),
+                    const SizedBox(height: 10),
+                    ...selfCheck.asMap().entries.map((entry) => Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.all(13),
+                          decoration: BoxDecoration(
+                            color: MinutaColors.emeraldSoft,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: MinutaColors.emerald.withValues(alpha: 0.25)),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                width: 22,
+                                height: 22,
+                                margin: const EdgeInsets.only(top: 2, right: 10),
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: MinutaColors.emerald,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  '${entry.key + 1}',
+                                  style: brandText(size: 11, weight: FontWeight.w700, color: Colors.white),
+                                ),
+                              ),
+                              Expanded(child: Text(entry.value, style: myanmarBody(size: 13.5, color: const Color(0xFF064E3B)))),
                             ],
                           ),
                         )),
