@@ -1,26 +1,99 @@
-name: minuta_mobile
-description: Minuta — Bilingual Myanmar & English Meeting, Lecture & Summary Notes
-publish_to: "none"
-version: 1.0.0+1
+import 'dart:convert';
+import 'dart:io';
+import 'package:http/http.dart' as http;
 
-environment:
-  sdk: ">=3.3.0 <4.0.0"
+class MinutaApiService {
+  String baseUrl;
+  String passcode;
+  String apiKey;
 
-dependencies:
-  flutter:
-    sdk: flutter
-  http: ^1.2.2
-  file_picker: ^8.1.2
-  shared_preferences: ^2.3.2
-  share_plus: ^10.0.2
-  record: ^5.1.2
-  path_provider: ^2.1.4
-  google_fonts: ^6.2.1
+  MinutaApiService({
+    required this.baseUrl,
+    this.passcode = '',
+    this.apiKey = '',
+  });
 
-dev_dependencies:
-  flutter_test:
-    sdk: flutter
-  flutter_lints: ^4.0.0
+  String get _cleanBase => baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
 
-flutter:
-  uses-material-design: true
+  Map<String, String> _headers({bool jsonBody = false}) {
+    final h = <String, String>{};
+    if (jsonBody) h['Content-Type'] = 'application/json';
+    if (passcode.trim().isNotEmpty) h['X-Passcode'] = passcode.trim();
+    if (apiKey.trim().isNotEmpty) h['X-Gemini-Key'] = apiKey.trim();
+    return h;
+  }
+
+  Future> verifyAuth() async {
+    final resp = await http.post(
+      Uri.parse('$_cleanBase/api/auth/verify'),
+      headers: _headers(),
+    );
+    if (resp.statusCode == 401) {
+      throw Exception('Invalid or missing passcode (401).');
+    }
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw Exception('Server error (${resp.statusCode}).');
+    }
+    return jsonDecode(resp.body) as Map<String, dynamic>;
+  }
+
+  Future<String> createJob({
+    required File audioFile,
+    required String mode, // 'meeting' | 'lecture' | 'summary'
+    required String language, // 'bilingual' | 'my' | 'en'
+  }) async {
+    final req = http.MultipartRequest(
+      'POST',
+      Uri.parse('$_cleanBase/api/jobs'),
+    );
+    req.headers.addAll(_headers());
+    req.fields['mode'] = mode;
+    req.fields['language'] = language;
+    req.files.add(await http.MultipartFile.fromPath('file', audioFile.path));
+
+    final streamed = await req.send();
+    final body = await streamed.stream.bytesToString();
+    if (streamed.statusCode == 401) {
+      throw Exception('Invalid passcode. Please check Settings.');
+    }
+    if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+      throw Exception('Upload failed (${streamed.statusCode}): $body');
+    }
+    final data = jsonDecode(body) as Map<String, dynamic>;
+    return data['job_id'] as String;
+  }
+
+  Future> pollJob(String jobId) async {
+    final resp = await http.get(
+      Uri.parse('$_cleanBase/api/jobs/${Uri.encodeComponent(jobId)}'),
+      headers: _headers(),
+    );
+    if (resp.statusCode == 401) {
+      throw Exception('Invalid passcode.');
+    }
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw Exception('Job check failed (${resp.statusCode}).');
+    }
+    return jsonDecode(resp.body) as Map<String, dynamic>;
+  }
+
+  Future> resummarize({
+    required List> transcript,
+    required String mode,
+    required String title,
+  }) async {
+    final resp = await http.post(
+      Uri.parse('$_cleanBase/api/summarize'),
+      headers: _headers(jsonBody: true),
+      body: jsonEncode({
+        'transcript': transcript,
+        'mode': mode,
+        'title': title,
+      }),
+    );
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw Exception('Summarize failed (${resp.statusCode}): ${resp.body}');
+    }
+    return jsonDecode(resp.body) as Map<String, dynamic>;
+  }
+}
