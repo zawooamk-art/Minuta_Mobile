@@ -23,7 +23,7 @@ class MinutaApiService {
     return h;
   }
 
-  Future> verifyAuth() async {
+  Future+<+Map+<+String, Dynamic+>> verifyAuth() async {
     final resp = await http.post(
       Uri.parse('$_cleanBase/api/auth/verify'),
       headers: _headers(),
@@ -63,7 +63,7 @@ class MinutaApiService {
     return data['job_id'] as String;
   }
 
-  Future> pollJob(String jobId) async {
+  Future+<+Map+<+String, Dynamic+>> pollJob(String jobId) async {
     final resp = await http.get(
       Uri.parse('$_cleanBase/api/jobs/${Uri.encodeComponent(jobId)}'),
       headers: _headers(),
@@ -77,8 +77,8 @@ class MinutaApiService {
     return jsonDecode(resp.body) as Map<String, dynamic>;
   }
 
-  Future> resummarize({
-    required List> transcript,
+  Future+<+Map+<+String, Dynamic+>> resummarize({
+    required List+<+Map+<+String, Dynamic+>> transcript,
     required String mode,
     required String title,
   }) async {
