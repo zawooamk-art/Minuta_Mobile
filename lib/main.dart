@@ -292,96 +292,144 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(tr('Output Mode', 'ထုတ်ယူမည့် ပုံစံ'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.black54)),
-            const SizedBox(height: 8),
-            SegmentedButton<String>(
-              segments: [
-                ButtonSegment(value: 'meeting', label: Text(tr('Meeting', 'အစည်းအဝေး'))),
-                ButtonSegment(value: 'lecture', label: Text(tr('Lecture', 'သင်ခန်းစာ'))),
-                ButtonSegment(value: 'summary', label: Text(tr('Summary', 'အနှစ်ချုပ်'))),
-              ],
-              selected: {_mode},
-              onSelectionChanged: (s) => setState(() => _mode = s.first),
-            ),
-            const SizedBox(height: 16),
-            DropdownButtonFormField<String>(
-              value: _outputLang,
-              decoration: InputDecoration(
-                labelText: tr('Note Language', 'မှတ်တမ်းဘာသာစကား'),
-                border: const OutlineInputBorder(),
-                isDense: true,
+      body: SafeArea(
+        top: false,
+        bottom: true,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(tr('Output Mode', 'ထုတ်ယူမည့် ပုံစံ'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.black54)),
+              const SizedBox(height: 8),
+              SegmentedButton<String>(
+                segments: [
+                  ButtonSegment(value: 'meeting', label: Text(tr('Meeting', 'အစည်းအဝေး'))),
+                  ButtonSegment(value: 'lecture', label: Text(tr('Lecture', 'သင်ခန်းစာ'))),
+                  ButtonSegment(value: 'summary', label: Text(tr('Summary', 'အနှစ်ချုပ်'))),
+                ],
+                selected: {_mode},
+                onSelectionChanged: (s) => setState(() => _mode = s.first),
               ),
-              items: [
-                DropdownMenuItem(value: 'bilingual', child: Text(tr('Myanmar + English', 'မြန်မာ + အင်္ဂလိပ်'))),
-                DropdownMenuItem(value: 'my', child: Text(tr('Myanmar Only', 'မြန်မာသာ'))),
-                DropdownMenuItem(value: 'en', child: Text(tr('English Only', 'အင်္ဂလိပ်သာ'))),
-              ],
-              onChanged: (v) => setState(() => _outputLang = v ?? 'bilingual'),
-            ),
-            const SizedBox(height: 24),
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: const Color(0xFF0F172A),
-                borderRadius: BorderRadius.circular(18),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<String>(
+                value: _outputLang,
+                decoration: InputDecoration(
+                  labelText: tr('Note Language', 'မှတ်တမ်းဘာသာစကား'),
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                ),
+                items: [
+                  DropdownMenuItem(value: 'bilingual', child: Text(tr('Myanmar + English', 'မြန်မာ + အင်္ဂလိပ်'))),
+                  DropdownMenuItem(value: 'my', child: Text(tr('Myanmar Only', 'မြန်မာသာ'))),
+                  DropdownMenuItem(value: 'en', child: Text(tr('English Only', 'အင်္ဂလိပ်သာ'))),
+                ],
+                onChanged: (v) => setState(() => _outputLang = v ?? 'bilingual'),
               ),
-              child: Column(
-                children: [
-                  Text(
-                    _fmtTime(_recordSec),
-                    style: const TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.bold, fontFamily: 'monospace'),
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: _isRecording ? Colors.redAccent : const Color(0xFF4F46E5),
+              const SizedBox(height: 20),
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0F172A),
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Column(
+                  children: [
+                    Text(
+                      _fmtTime(_recordSec),
+                      style: const TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.bold, fontFamily: 'monospace'),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: _isRecording ? Colors.redAccent : const Color(0xFF4F46E5),
+                          ),
+                          onPressed: _isProcessing ? null : _toggleRecord,
+                          icon: Icon(_isRecording ? Icons.stop : Icons.mic),
+                          label: Text(_isRecording ? tr('Stop', 'ရပ်မည်') : tr('Record', 'အသံဖမ်းမည်')),
                         ),
-                        onPressed: _isProcessing ? null : _toggleRecord,
-                        icon: Icon(_isRecording ? Icons.stop : Icons.mic),
-                        label: Text(_isRecording ? tr('Stop', 'ရပ်မည်') : tr('Record', 'အသံဖမ်းမည်')),
+                        const SizedBox(width: 12),
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(foregroundColor: Colors.white),
+                          onPressed: _isRecording || _isProcessing ? null : _pickAudio,
+                          icon: const Icon(Icons.upload_file),
+                          label: Text(tr('Pick File', 'ဖိုင်ရွေးမည်')),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              if (_selectedFile != null)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.audio_file, color: Color(0xFF4F46E5), size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _selectedFile!.path.split('/').last,
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                      const SizedBox(width: 12),
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(foregroundColor: Colors.white),
-                        onPressed: _isRecording || _isProcessing ? null : _pickAudio,
-                        icon: const Icon(Icons.upload_file),
-                        label: Text(tr('Pick File', 'ဖိုင်ရွေးမည်')),
+                      IconButton(
+                        icon: const Icon(Icons.close, size: 18),
+                        onPressed: _isProcessing ? null : () => setState(() => _selectedFile = null),
+                        visualDensity: VisualDensity.compact,
                       ),
                     ],
                   ),
-                ],
-              ),
-            ),
-            if (_selectedFile != null) ...[
-              const SizedBox(height: 12),
-              Text(
-                '${tr('Ready:', 'အသင့်ဖြစ်ပါပြီ:')} ${_selectedFile!.path.split('/').last}',
-                style: const TextStyle(fontSize: 12, color: Colors.black54),
-                overflow: TextOverflow.ellipsis,
+                )
+              else
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.info_outline, color: Colors.black45, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          tr(
+                            'Record live audio or pick a saved audio file to begin.',
+                            'အသံတိုက်ရိုက်ဖမ်းပါ သို့မဟုတ် အသံဖိုင်ရွေးပြီး စတင်နိုင်ပါသည်။',
+                          ),
+                          style: const TextStyle(fontSize: 12, color: Colors.black54),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              const Spacer(),
+              if (_isProcessing) ...[
+                const LinearProgressIndicator(),
+                const SizedBox(height: 8),
+                Text(_statusText, textAlign: TextAlign.center, style: const TextStyle(fontSize: 13)),
+                const SizedBox(height: 12),
+              ],
+              FilledButton.icon(
+                onPressed: _isProcessing || _isRecording || _selectedFile == null ? null : _processAudio,
+                icon: const Icon(Icons.auto_awesome),
+                label: Text(tr('Generate Notes', 'မှတ်တမ်းထုတ်မည်')),
+                style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
               ),
             ],
-            const Spacer(),
-            if (_isProcessing) ...[
-              const LinearProgressIndicator(),
-              const SizedBox(height: 8),
-              Text(_statusText, textAlign: TextAlign.center, style: const TextStyle(fontSize: 13)),
-              const SizedBox(height: 12),
-            ],
-            FilledButton.icon(
-              onPressed: _isProcessing || _isRecording || _selectedFile == null ? null : _processAudio,
-              icon: const Icon(Icons.auto_awesome),
-              label: Text(tr('Generate Notes', 'မှတ်တမ်းထုတ်မည်')),
-              style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -499,84 +547,88 @@ class ResultScreen extends StatelessWidget {
             ],
           ),
         ),
-        body: TabBarView(
-          children: [
-            ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 4),
-                Text(durationText, style: const TextStyle(color: Colors.black54, fontSize: 12)),
-                const SizedBox(height: 16),
-                if (summary.isNotEmpty) ...[
-                  Text(tr('Executive Summary', 'အနှစ်ချုပ်'), style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF4F46E5))),
-                  const SizedBox(height: 6),
-                  Text(summary, style: const TextStyle(height: 1.65)),
+        body: SafeArea(
+          top: false,
+          bottom: true,
+          child: TabBarView(
+            children: [
+              ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 4),
+                  Text(durationText, style: const TextStyle(color: Colors.black54, fontSize: 12)),
                   const SizedBox(height: 16),
-                ],
-                if (discussions.isNotEmpty) ...[
-                  Text(_pointsHeading(), style: const TextStyle(fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 8),
-                  ...discussions.map((d) => Card(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Text(d, style: const TextStyle(height: 1.6)),
-                        ),
-                      )),
-                  const SizedBox(height: 12),
-                ],
-                if (mode == 'meeting' && decisions.isNotEmpty) ...[
-                  Text(tr('Decisions', 'ဆုံးဖြတ်ချက်များ'), style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.teal)),
-                  const SizedBox(height: 6),
-                  ...decisions.map((d) => Padding(
-                        padding: const EdgeInsets.only(bottom: 6),
-                        child: Text('• $d', style: const TextStyle(height: 1.6)),
-                      )),
-                  const SizedBox(height: 12),
-                ],
-                if (mode == 'meeting' && actions.isNotEmpty) ...[
-                  Text(tr('Action Items', 'ဆောင်ရွက်ရန်များ'), style: const TextStyle(fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 8),
-                  ...actions.map((a) => ListTile(
-                        tileColor: Colors.white,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        title: Text((a['task'] ?? '-').toString()),
-                        subtitle: Text('${a['owner'] ?? '-'} • ${a['deadline'] ?? '-'}'),
-                      )),
-                ],
-              ],
-            ),
-            ListView.builder(
-              padding: const EdgeInsets.all(16),
-              itemCount: transcript.length,
-              itemBuilder: (_, i) {
-                final t = transcript[i];
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text((t['speaker'] ?? 'Speaker').toString(), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF4F46E5))),
-                              Text((t['time'] ?? '').toString(), style: const TextStyle(fontSize: 11, color: Colors.black45)),
-                            ],
+                  if (summary.isNotEmpty) ...[
+                    Text(tr('Executive Summary', 'အနှစ်ချုပ်'), style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF4F46E5))),
+                    const SizedBox(height: 6),
+                    Text(summary, style: const TextStyle(height: 1.65)),
+                    const SizedBox(height: 16),
+                  ],
+                  if (discussions.isNotEmpty) ...[
+                    Text(_pointsHeading(), style: const TextStyle(fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 8),
+                    ...discussions.map((d) => Card(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Text(d, style: const TextStyle(height: 1.6)),
                           ),
-                          const SizedBox(height: 4),
-                          Text((t['text'] ?? '').toString(), style: const TextStyle(height: 1.6)),
-                        ],
+                        )),
+                    const SizedBox(height: 12),
+                  ],
+                  if (mode == 'meeting' && decisions.isNotEmpty) ...[
+                    Text(tr('Decisions', 'ဆုံးဖြတ်ချက်များ'), style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.teal)),
+                    const SizedBox(height: 6),
+                    ...decisions.map((d) => Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Text('• $d', style: const TextStyle(height: 1.6)),
+                        )),
+                    const SizedBox(height: 12),
+                  ],
+                  if (mode == 'meeting' && actions.isNotEmpty) ...[
+                    Text(tr('Action Items', 'ဆောင်ရွက်ရန်များ'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 8),
+                    ...actions.map((a) => ListTile(
+                          tileColor: Colors.white,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          title: Text((a['task'] ?? '-').toString()),
+                          subtitle: Text('${a['owner'] ?? '-'} • ${a['deadline'] ?? '-'}'),
+                        )),
+                  ],
+                ],
+              ),
+              ListView.builder(
+                padding: const EdgeInsets.all(16),
+                itemCount: transcript.length,
+                itemBuilder: (_, i) {
+                  final t = transcript[i];
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text((t['speaker'] ?? 'Speaker').toString(), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF4F46E5))),
+                                Text((t['time'] ?? '').toString(), style: const TextStyle(fontSize: 11, color: Colors.black45)),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text((t['text'] ?? '').toString(), style: const TextStyle(height: 1.6)),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                );
-              },
-            ),
-          ],
+                  );
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );
