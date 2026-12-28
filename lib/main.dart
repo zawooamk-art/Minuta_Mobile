@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';
@@ -113,6 +114,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   late final AnimationController _waveCtrl;
 
   bool _isMy = false;
+  List<Map<String, dynamic>> _history = [];
   String _backendUrl = 'https://minuta-mobile-backend.onrender.com';
   String _passcode = '';
   String _apiKey = '';
@@ -169,7 +171,58 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       _passcode = p.getString('passcode') ?? '';
       _apiKey = p.getString('api_key') ?? '';
       _isMy = p.getBool('ui_is_my') ?? false;
+      final rawHist = p.getString('saved_notes_v1');
+      if (rawHist != null && rawHist.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(rawHist) as List;
+          _history = decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        } catch (_) {
+          _history = [];
+        }
+      }
     });
+  }
+
+  Future<void> _saveToHistory({
+    required String mode,
+    required String title,
+    required String durationText,
+    required Map<String, dynamic> output,
+    required List<Map<String, dynamic>> transcript,
+  }) async {
+    final entry = <String, dynamic>{
+      'id': DateTime.now().millisecondsSinceEpoch.toString(),
+      'createdAt': DateTime.now().toIso8601String(),
+      'mode': mode,
+      'title': title,
+      'durationText': durationText,
+      'output': output,
+      'transcript': transcript,
+    };
+    setState(() {
+      _history.insert(0, entry);
+      if (_history.length > 50) _history = _history.sublist(0, 50);
+    });
+    final p = await SharedPreferences.getInstance();
+    await p.setString('saved_notes_v1', jsonEncode(_history));
+  }
+
+  Future<void> _deleteHistoryAt(int index) async {
+    setState(() => _history.removeAt(index));
+    final p = await SharedPreferences.getInstance();
+    await p.setString('saved_notes_v1', jsonEncode(_history));
+  }
+
+  void _openHistory() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => HistoryScreen(
+          isMy: _isMy,
+          history: _history,
+          onDelete: _deleteHistoryAt,
+        ),
+      ),
+    );
   }
 
   Future<void> _toggleUiLang() async {
@@ -300,6 +353,13 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
             _resultDurationSec = (job['duration_sec'] ?? 0) as int;
             _isProcessing = false;
           });
+          await _saveToHistory(
+            mode: _mode,
+            title: _resultTitle,
+            durationText: _fmtTime(_resultDurationSec),
+            output: _resultOutput!,
+            transcript: _transcript,
+          );
           if (mounted) {
             Navigator.of(context).push(
               MaterialPageRoute(
@@ -651,6 +711,31 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                     ],
                   ),
                   const Spacer(),
+                  Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      IconButton(
+                        tooltip: tr('Saved Notes', 'သိမ်းထားသော မှတ်တမ်း'),
+                        onPressed: _openHistory,
+                        icon: const Icon(Icons.history_rounded, color: MinutaColors.textPrimary, size: 22),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      if (_history.isNotEmpty)
+                        Positioned(
+                          right: 6,
+                          top: 6,
+                          child: Container(
+                            width: 8,
+                            height: 8,
+                            decoration: const BoxDecoration(
+                              color: MinutaColors.indigo,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(width: 2),
                   GestureDetector(
                     onTap: _toggleUiLang,
                     child: Container(
@@ -1076,7 +1161,7 @@ class ResultScreen extends StatelessWidget {
       ..writeln();
     final summary = (output['summary'] ?? '').toString();
     if (summary.isNotEmpty) {
-      buf.writeln(tr('EXECUTIVE SUMMARY', 'အနှစ်ချုပ်'));
+      buf.writeln(mode == 'lecture' ? tr('LECTURE OVERVIEW', 'သင်ခန်းစာ အနှစ်ချုပ်') : tr('EXECUTIVE SUMMARY', 'အနှစ်ချုပ်'));
       buf.writeln(summary);
       buf.writeln();
     }
@@ -1125,11 +1210,19 @@ class ResultScreen extends StatelessWidget {
         }
         buf.writeln();
       }
-      final selfCheck = List<String>.from(output['selfCheck'] ?? []);
-      if (selfCheck.isNotEmpty) {
+      final rawSelfCheck = output['selfCheck'] as List? ?? [];
+      if (rawSelfCheck.isNotEmpty) {
         buf.writeln(tr('QUICK SELF-CHECK', 'ပြန်လေ့ကျင့်ရန် မေးခွန်းများ'));
-        for (var i = 0; i < selfCheck.length; i++) {
-          buf.writeln('${i + 1}. ${selfCheck[i]}');
+        for (var i = 0; i < rawSelfCheck.length; i++) {
+          final item = rawSelfCheck[i];
+          if (item is Map) {
+            final q = (item['q'] ?? item['question'] ?? '').toString();
+            final a = (item['a'] ?? item['answer'] ?? '').toString();
+            buf.writeln('${i + 1}. $q');
+            if (a.isNotEmpty) buf.writeln('   → $a');
+          } else {
+            buf.writeln('${i + 1}. ${item.toString()}');
+          }
         }
       }
     }
@@ -1171,7 +1264,15 @@ class ResultScreen extends StatelessWidget {
       (output['keyTerms'] as List? ?? []).map((e) => Map<String, dynamic>.from(e)),
     );
     final examTips = List<String>.from(output['examTips'] ?? []);
-    final selfCheck = List<String>.from(output['selfCheck'] ?? []);
+    final selfCheck = (output['selfCheck'] as List? ?? []).map((item) {
+      if (item is Map) {
+        return <String, String>{
+          'q': (item['q'] ?? item['question'] ?? '').toString(),
+          'a': (item['a'] ?? item['answer'] ?? '').toString(),
+        };
+      }
+      return <String, String>{'q': item.toString(), 'a': ''};
+    }).where((m) => (m['q'] ?? '').trim().isNotEmpty).toList();
 
     return DefaultTabController(
       length: 2,
@@ -1385,34 +1486,11 @@ class ResultScreen extends StatelessWidget {
                       style: brandText(size: 11, weight: FontWeight.w800, color: MinutaColors.emerald, letterSpacing: 0.7),
                     ),
                     const SizedBox(height: 10),
-                    ...selfCheck.asMap().entries.map((entry) => Container(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          padding: const EdgeInsets.all(13),
-                          decoration: BoxDecoration(
-                            color: MinutaColors.emeraldSoft,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: MinutaColors.emerald.withValues(alpha: 0.25)),
-                          ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Container(
-                                width: 22,
-                                height: 22,
-                                margin: const EdgeInsets.only(top: 2, right: 10),
-                                alignment: Alignment.center,
-                                decoration: BoxDecoration(
-                                  color: MinutaColors.emerald,
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  '${entry.key + 1}',
-                                  style: brandText(size: 11, weight: FontWeight.w700, color: Colors.white),
-                                ),
-                              ),
-                              Expanded(child: Text(entry.value, style: myanmarBody(size: 13.5, color: const Color(0xFF064E3B)))),
-                            ],
-                          ),
+                    ...selfCheck.asMap().entries.map((entry) => _SelfCheckCard(
+                          index: entry.key + 1,
+                          question: entry.value['q'] ?? '',
+                          answer: entry.value['a'] ?? '',
+                          isMy: isMy,
                         )),
                     const SizedBox(height: 14),
                   ],
@@ -1547,6 +1625,268 @@ class ResultScreen extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _SelfCheckCard extends StatefulWidget {
+  final int index;
+  final String question;
+  final String answer;
+  final bool isMy;
+
+  const _SelfCheckCard({
+    required this.index,
+    required this.question,
+    required this.answer,
+    required this.isMy,
+  });
+
+  @override
+  State<_SelfCheckCard> createState() => _SelfCheckCardState();
+}
+
+class _SelfCheckCardState extends State<_SelfCheckCard> {
+  bool _showAnswer = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasAns = widget.answer.trim().isNotEmpty;
+    return GestureDetector(
+      onTap: hasAns ? () => setState(() => _showAnswer = !_showAnswer) : null,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.all(13),
+        decoration: BoxDecoration(
+          color: MinutaColors.emeraldSoft,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: MinutaColors.emerald.withValues(alpha: _showAnswer ? 0.5 : 0.25)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 22,
+                  height: 22,
+                  margin: const EdgeInsets.only(top: 2, right: 10),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: MinutaColors.emerald,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    '${widget.index}',
+                    style: brandText(size: 11, weight: FontWeight.w700, color: Colors.white),
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    widget.question,
+                    style: myanmarBody(size: 13.5, weight: FontWeight.w500, color: const Color(0xFF064E3B)),
+                  ),
+                ),
+                if (hasAns)
+                  Icon(
+                    _showAnswer ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
+                    color: MinutaColors.emerald,
+                    size: 20,
+                  ),
+              ],
+            ),
+            if (hasAns && !_showAnswer) ...[
+              const SizedBox(height: 4),
+              Padding(
+                padding: const EdgeInsets.only(left: 32),
+                child: Text(
+                  widget.isMy ? 'အဖြေကြည့်ရန် နှိပ်ပါ' : 'Tap to reveal answer',
+                  style: brandText(size: 11, weight: FontWeight.w600, color: MinutaColors.emerald),
+                ),
+              ),
+            ],
+            if (hasAns && _showAnswer) ...[
+              const SizedBox(height: 8),
+              Container(
+                margin: const EdgeInsets.only(left: 32),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.85),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: MinutaColors.emerald.withValues(alpha: 0.2)),
+                ),
+                child: Text(
+                  widget.answer,
+                  style: myanmarBody(size: 13, color: const Color(0xFF064E3B)),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class HistoryScreen extends StatefulWidget {
+  final bool isMy;
+  final List<Map<String, dynamic>> history;
+  final Future<void> Function(int index) onDelete;
+
+  const HistoryScreen({
+    super.key,
+    required this.isMy,
+    required this.history,
+    required this.onDelete,
+  });
+
+  @override
+  State<HistoryScreen> createState() => _HistoryScreenState();
+}
+
+class _HistoryScreenState extends State<HistoryScreen> {
+  String tr(String en, String my) => widget.isMy ? my : en;
+
+  String _modeBadge(String mode) {
+    if (mode == 'lecture') return tr('Lecture', 'သင်ခန်းစာ');
+    if (mode == 'summary') return tr('Summary', 'အကျဉ်းချုပ်');
+    return tr('Meeting', 'အစည်းအဝေး');
+  }
+
+  String _fmtDate(String iso) {
+    final dt = DateTime.tryParse(iso)?.toLocal();
+    if (dt == null) return '';
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return '${dt.year}-$m-$d $hh:$mm';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: MinutaColors.bg,
+      appBar: AppBar(
+        title: Text(tr('Saved Notes', 'သိမ်းထားသော မှတ်တမ်း'), style: brandText(size: 16, weight: FontWeight.w700)),
+      ),
+      body: SafeArea(
+        top: false,
+        bottom: true,
+        child: widget.history.isEmpty
+            ? Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.history_rounded, size: 44, color: MinutaColors.textSecondary.withValues(alpha: 0.4)),
+                    const SizedBox(height: 10),
+                    Text(
+                      tr('No saved notes yet', 'သိမ်းထားသော မှတ်တမ်း မရှိသေးပါ'),
+                      style: myanmarBody(size: 14, color: MinutaColors.textSecondary),
+                    ),
+                  ],
+                ),
+              )
+            : ListView.builder(
+                padding: const EdgeInsets.all(16),
+                itemCount: widget.history.length,
+                itemBuilder: (ctx, idx) {
+                  final item = widget.history[idx];
+                  final mode = (item['mode'] ?? 'meeting').toString();
+                  final title = (item['title'] ?? 'Minuta Note').toString();
+                  final dur = (item['durationText'] ?? '00:00:00').toString();
+                  final dateStr = _fmtDate((item['createdAt'] ?? '').toString());
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: MinutaColors.border),
+                    ),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => ResultScreen(
+                              isMy: widget.isMy,
+                              mode: mode,
+                              title: title,
+                              durationText: dur,
+                              output: Map<String, dynamic>.from(item['output'] ?? {}),
+                              transcript: List<Map<String, dynamic>>.from(
+                                (item['transcript'] as List? ?? []).map((e) => Map<String, dynamic>.from(e)),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          color: MinutaColors.indigoSoft,
+                                          borderRadius: BorderRadius.circular(99),
+                                        ),
+                                        child: Text(
+                                          _modeBadge(mode),
+                                          style: brandText(size: 10.5, weight: FontWeight.w700, color: MinutaColors.indigo),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        dur,
+                                        style: brandText(size: 10.5, color: MinutaColors.textSecondary, tabular: true),
+                                      ),
+                                      if (dateStr.isNotEmpty) ...[
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            dateStr,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: brandText(size: 10.5, color: MinutaColors.textSecondary),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    title,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: myanmarBody(size: 14, weight: FontWeight.w600, height: 1.35),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.delete_outline_rounded, size: 19, color: MinutaColors.textSecondary),
+                              onPressed: () async {
+                                await widget.onDelete(idx);
+                                if (mounted) setState(() {});
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
       ),
     );
   }
