@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -11,7 +12,64 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'api_service.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: Brightness.dark,
+  ));
   runApp(const MinutaApp());
+}
+
+class MinutaColors {
+  static const bg = Color(0xFFF6F8FC);
+  static const surface = Color(0xFFFFFFFF);
+  static const navy = Color(0xFF0B1120);
+  static const navySoft = Color(0xFF1E1B4B);
+  static const indigo = Color(0xFF4F46E5);
+  static const indigoSoft = Color(0xFFEEF2FF);
+  static const cyan = Color(0xFF22D3EE);
+  static const emerald = Color(0xFF059669);
+  static const emeraldSoft = Color(0xFFECFDF5);
+  static const coral = Color(0xFFF43F5E);
+  static const textPrimary = Color(0xFF0F172A);
+  static const textSecondary = Color(0xFF64748B);
+  static const border = Color(0xFFE2E8F0);
+}
+
+TextStyle brandText({
+  double size = 14,
+  FontWeight weight = FontWeight.w500,
+  Color color = MinutaColors.textPrimary,
+  double? height,
+  double? letterSpacing,
+  bool tabular = false,
+}) {
+  return GoogleFonts.plusJakartaSans(
+    fontSize: size,
+    fontWeight: weight,
+    color: color,
+    height: height,
+    letterSpacing: letterSpacing,
+    fontFeatures: tabular ? const [FontFeature.tabularFigures()] : null,
+  ).copyWith(
+    fontFamilyFallback: [
+      GoogleFonts.notoSansMyanmar().fontFamily ?? 'NotoSansMyanmar',
+    ],
+  );
+}
+
+TextStyle myanmarBody({
+  double size = 14,
+  FontWeight weight = FontWeight.w400,
+  Color color = MinutaColors.textPrimary,
+  double height = 1.72,
+}) {
+  return GoogleFonts.notoSansMyanmar(
+    fontSize: size,
+    fontWeight: weight,
+    color: color,
+    height: height,
+  );
 }
 
 class MinutaApp extends StatelessWidget {
@@ -21,14 +79,22 @@ class MinutaApp extends StatelessWidget {
   Widget build(BuildContext context) {
     final baseTheme = ThemeData(
       useMaterial3: true,
-      colorSchemeSeed: const Color(0xFF4F46E5),
-      scaffoldBackgroundColor: const Color(0xFFF8FAFC),
+      scaffoldBackgroundColor: MinutaColors.bg,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: MinutaColors.indigo,
+        surface: MinutaColors.surface,
+      ),
     );
     return MaterialApp(
       title: 'Minuta',
       debugShowCheckedModeBanner: false,
       theme: baseTheme.copyWith(
-        textTheme: GoogleFonts.notoSansMyanmarTextTheme(baseTheme.textTheme),
+        textTheme: GoogleFonts.plusJakartaSansTextTheme(baseTheme.textTheme),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: MinutaColors.bg,
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+        ),
       ),
       home: const HomeScreen(),
     );
@@ -42,12 +108,11 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMixin {
   final AudioRecorder _recorder = AudioRecorder();
+  late final AnimationController _waveCtrl;
 
-  // UI language toggle: false = English, true = Myanmar
   bool _isMy = false;
-
   String _backendUrl = 'https://minuta-backend-c96l.onrender.com';
   String _passcode = '';
   String _apiKey = '';
@@ -59,9 +124,11 @@ class _HomeScreenState extends State<HomeScreen> {
   int _recordSec = 0;
   Timer? _recordTimer;
   File? _selectedFile;
+  int _selectedFileBytes = 0;
 
   bool _isProcessing = false;
   String _statusText = '';
+  String _statusSub = '';
 
   String _resultTitle = '';
   Map<String, dynamic>? _resultOutput;
@@ -73,12 +140,17 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    _waveCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1100),
+    )..repeat();
     _loadPrefs();
   }
 
   @override
   void dispose() {
     _recordTimer?.cancel();
+    _waveCtrl.dispose();
     _recorder.dispose();
     super.dispose();
   }
@@ -106,13 +178,28 @@ class _HomeScreenState extends State<HomeScreen> {
     return '$h:$m:$s';
   }
 
+  String _fmtSize(int bytes) {
+    if (bytes <= 0) return '';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
   Future<void> _toggleRecord() async {
     if (_isRecording) {
       final path = await _recorder.stop();
       _recordTimer?.cancel();
+      File? saved;
+      int size = 0;
+      if (path != null) {
+        saved = File(path);
+        if (await saved.exists()) size = await saved.length();
+      }
       setState(() {
         _isRecording = false;
-        if (path != null) _selectedFile = File(path);
+        _selectedFile = saved;
+        _selectedFileBytes = size;
       });
       return;
     }
@@ -134,13 +221,19 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {
       _isRecording = true;
       _selectedFile = null;
+      _selectedFileBytes = 0;
     });
   }
 
   Future<void> _pickAudio() async {
     final res = await FilePicker.platform.pickFiles(type: FileType.audio);
     if (res != null && res.files.single.path != null) {
-      setState(() => _selectedFile = File(res.files.single.path!));
+      final f = File(res.files.single.path!);
+      final sz = await f.exists() ? await f.length() : 0;
+      setState(() {
+        _selectedFile = f;
+        _selectedFileBytes = sz;
+      });
     }
   }
 
@@ -156,7 +249,8 @@ class _HomeScreenState extends State<HomeScreen> {
     );
     setState(() {
       _isProcessing = true;
-      _statusText = tr('Uploading audio to server...', 'Server သို့ အသံဖိုင် ပို့နေပါသည်...');
+      _statusText = tr('Uploading audio...', 'အသံဖိုင် ပို့နေပါသည်...');
+      _statusSub = tr('Please keep this screen open', 'ခဏစောင့်ပေးပါ');
     });
 
     try {
@@ -173,13 +267,22 @@ class _HomeScreenState extends State<HomeScreen> {
           throw Exception(job['error'] ?? 'Job failed');
         }
         if (stage == 'splitting') {
-          setState(() => _statusText = tr('Splitting audio...', 'အသံဖိုင် အပိုင်းခွဲနေပါသည်...'));
+          setState(() {
+            _statusText = tr('Preparing audio chunks...', 'အသံဖိုင် အပိုင်းခွဲနေပါသည်...');
+            _statusSub = tr('Optimizing for accuracy', 'တိကျမှုအတွက် ပြင်ဆင်နေပါသည်');
+          });
         } else if (stage == 'transcribing') {
           final done = job['completed_chunks'] ?? 0;
           final total = job['total_chunks'] ?? '?';
-          setState(() => _statusText = tr('Transcribing ($done/$total)...', 'စာသားပြောင်းနေပါသည် ($done/$total)...'));
+          setState(() {
+            _statusText = tr('Transcribing ($done/$total)...', 'စာသားပြောင်းနေပါသည် ($done/$total)...');
+            _statusSub = tr('Capturing bilingual speech', 'မြန်မာ-အင်္ဂလိပ် စာသားထုတ်နေပါသည်');
+          });
         } else if (stage == 'summarizing') {
-          setState(() => _statusText = tr('Generating notes...', 'မှတ်တမ်း ထုတ်နေပါသည်...'));
+          setState(() {
+            _statusText = tr('Crafting your notes...', 'မှတ်တမ်း သပ်ရပ်စွာ ထုတ်နေပါသည်...');
+            _statusSub = tr('Structuring insights & takeaways', 'အဓိကအချက်များ စီစဉ်နေပါသည်');
+          });
         } else if (stage == 'completed') {
           setState(() {
             _resultTitle = (job['title'] ?? 'Minuta Note').toString();
@@ -218,218 +321,708 @@ class _HomeScreenState extends State<HomeScreen> {
     final passCtrl = TextEditingController(text: _passcode);
     final keyCtrl = TextEditingController(text: _apiKey);
 
-    showDialog(
+    showModalBottomSheet(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(tr('Server & API Settings', 'Server နှင့် API ဆက်တင်များ')),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: urlCtrl,
-                decoration: InputDecoration(labelText: tr('Backend URL', 'Backend URL')),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: passCtrl,
-                obscureText: true,
-                decoration: InputDecoration(labelText: tr('Access Passcode', 'Access Passcode')),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: keyCtrl,
-                obscureText: true,
-                decoration: InputDecoration(labelText: tr('Gemini API Key (Optional BYOK)', 'Gemini API Key (Optional)')),
-              ),
-            ],
-          ),
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          16,
+          20,
+          MediaQuery.of(ctx).viewInsets.bottom + MediaQuery.of(ctx).padding.bottom + 20,
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(tr('Cancel', 'ပယ်ဖျက်')),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final p = await SharedPreferences.getInstance();
-              await p.setString('backend_url', urlCtrl.text.trim());
-              await p.setString('passcode', passCtrl.text.trim());
-              await p.setString('api_key', keyCtrl.text.trim());
-              setState(() {
-                _backendUrl = urlCtrl.text.trim();
-                _passcode = passCtrl.text.trim();
-                _apiKey = keyCtrl.text.trim();
-              });
-              if (ctx.mounted) Navigator.pop(ctx);
-              _showSnack(tr('Settings saved', 'သိမ်းဆည်းပြီးပါပြီ'));
-            },
-            child: Text(tr('Save', 'သိမ်းမည်')),
-          ),
-        ],
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade300,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              tr('Server & API Settings', 'Server နှင့် API ဆက်တင်များ'),
+              style: brandText(size: 18, weight: FontWeight.w700),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              tr('Connect to your Minuta cloud server.', 'Minuta cloud server နှင့် ချိတ်ဆက်ပါ။'),
+              style: brandText(size: 12, color: MinutaColors.textSecondary),
+            ),
+            const SizedBox(height: 16),
+            _settingsField(urlCtrl, tr('Backend URL', 'Backend URL'), Icons.cloud_outlined),
+            const SizedBox(height: 12),
+            _settingsField(passCtrl, tr('Access Passcode', 'Access Passcode'), Icons.lock_outline, obscure: true),
+            const SizedBox(height: 12),
+            _settingsField(keyCtrl, tr('Gemini API Key (Optional)', 'Gemini API Key (Optional)'), Icons.key_outlined, obscure: true),
+            const SizedBox(height: 20),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      side: const BorderSide(color: MinutaColors.border),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                    child: Text(tr('Cancel', 'ပယ်ဖျက်'), style: brandText(weight: FontWeight.w600, color: MinutaColors.textSecondary)),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  flex: 2,
+                  child: FilledButton(
+                    onPressed: () async {
+                      final p = await SharedPreferences.getInstance();
+                      await p.setString('backend_url', urlCtrl.text.trim());
+                      await p.setString('passcode', passCtrl.text.trim());
+                      await p.setString('api_key', keyCtrl.text.trim());
+                      setState(() {
+                        _backendUrl = urlCtrl.text.trim();
+                        _passcode = passCtrl.text.trim();
+                        _apiKey = keyCtrl.text.trim();
+                      });
+                      if (ctx.mounted) Navigator.pop(ctx);
+                      _showSnack(tr('Settings saved', 'သိမ်းဆည်းပြီးပါပြီ'));
+                    },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: MinutaColors.indigo,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                    child: Text(tr('Save Settings', 'သိမ်းမည်'), style: brandText(weight: FontWeight.w600, color: Colors.white)),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _settingsField(TextEditingController ctrl, String label, IconData icon, {bool obscure = false}) {
+    return TextField(
+      controller: ctrl,
+      obscureText: obscure,
+      style: brandText(size: 13),
+      decoration: InputDecoration(
+        labelText: label,
+        labelStyle: brandText(size: 12, color: MinutaColors.textSecondary),
+        prefixIcon: Icon(icon, size: 18, color: MinutaColors.indigo),
+        filled: true,
+        fillColor: MinutaColors.bg,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: MinutaColors.border),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: MinutaColors.border),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: MinutaColors.indigo, width: 1.6),
+        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       ),
     );
   }
 
   void _showSnack(String msg) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg, style: brandText(size: 13, color: Colors.white)),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: MinutaColors.navy,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+    );
+  }
+
+  Widget _buildModeTile({
+    required String value,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+  }) {
+    final selected = _mode == value;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => setState(() => _mode = value),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+          decoration: BoxDecoration(
+            color: selected ? MinutaColors.indigoSoft : Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: selected ? MinutaColors.indigo : MinutaColors.border,
+              width: selected ? 1.6 : 1,
+            ),
+            boxShadow: selected
+                ? [
+                    BoxShadow(
+                      color: MinutaColors.indigo.withValues(alpha: 0.12),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    )
+                  ]
+                : null,
+          ),
+          child: Column(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: selected ? MinutaColors.indigo : MinutaColors.bg,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  icon,
+                  size: 19,
+                  color: selected ? Colors.white : MinutaColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                title,
+                style: brandText(
+                  size: 12.5,
+                  weight: FontWeight.w700,
+                  color: selected ? MinutaColors.indigo : MinutaColors.textPrimary,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                style: brandText(
+                  size: 10,
+                  color: MinutaColors.textSecondary,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWaveform() {
+    const barCount = 15;
+    return AnimatedBuilder(
+      animation: _waveCtrl,
+      builder: (_, __) {
+        return SizedBox(
+          height: 36,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: List.generate(barCount, (i) {
+              final center = (barCount - 1) / 2;
+              final dist = (i - center).abs() / center;
+              final base = (1.0 - dist * 0.55);
+              final amp = _isRecording
+                  ? (0.35 + 0.65 * (0.5 + 0.5 * math.sin(_waveCtrl.value * 2 * math.pi + i * 0.7)))
+                  : 0.28;
+              final h = math.max(6.0, 32.0 * base * amp);
+              return Container(
+                width: 4,
+                height: h,
+                margin: const EdgeInsets.symmetric(horizontal: 2.5),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(99),
+                  gradient: LinearGradient(
+                    begin: Alignment.bottomCenter,
+                    end: Alignment.topCenter,
+                    colors: _isRecording
+                        ? const [Color(0xFF6366F1), MinutaColors.cyan]
+                        : [Colors.white.withValues(alpha: 0.18), Colors.white.withValues(alpha: 0.35)],
+                  ),
+                ),
+              );
+            }),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildLangChip(String value, String label) {
+    final selected = _outputLang == value;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => setState(() => _outputLang = value),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.symmetric(vertical: 9),
+          decoration: BoxDecoration(
+            color: selected ? Colors.white : Colors.transparent,
+            borderRadius: BorderRadius.circular(11),
+            boxShadow: selected
+                ? [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.06),
+                      blurRadius: 6,
+                      offset: const Offset(0, 2),
+                    )
+                  ]
+                : null,
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            style: brandText(
+              size: 12,
+              weight: selected ? FontWeight.w700 : FontWeight.w500,
+              color: selected ? MinutaColors.textPrimary : MinutaColors.textSecondary,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final canGenerate = !_isProcessing && !_isRecording && _selectedFile != null;
+
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Minuta', style: TextStyle(fontWeight: FontWeight.bold)),
-        actions: [
-          TextButton(
-            onPressed: _toggleUiLang,
-            child: const Text('EN | မြန်မာ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-          ),
-          IconButton(
-            icon: const Icon(Icons.settings_outlined),
-            onPressed: _openSettings,
-          ),
-        ],
-      ),
       body: SafeArea(
-        top: false,
-        bottom: true,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(tr('Output Mode', 'ထုတ်ယူမည့် ပုံစံ'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.black54)),
-              const SizedBox(height: 8),
-              SegmentedButton<String>(
-                segments: [
-                  ButtonSegment(value: 'meeting', label: Text(tr('Meeting', 'အစည်းအဝေး'))),
-                  ButtonSegment(value: 'lecture', label: Text(tr('Lecture', 'သင်ခန်းစာ'))),
-                  ButtonSegment(value: 'summary', label: Text(tr('Summary', 'အနှစ်ချုပ်'))),
-                ],
-                selected: {_mode},
-                onSelectionChanged: (s) => setState(() => _mode = s.first),
-              ),
-              const SizedBox(height: 16),
-              DropdownButtonFormField<String>(
-                value: _outputLang,
-                decoration: InputDecoration(
-                  labelText: tr('Note Language', 'မှတ်တမ်းဘာသာစကား'),
-                  border: const OutlineInputBorder(),
-                  isDense: true,
-                ),
-                items: [
-                  DropdownMenuItem(value: 'bilingual', child: Text(tr('Myanmar + English', 'မြန်မာ + အင်္ဂလိပ်'))),
-                  DropdownMenuItem(value: 'my', child: Text(tr('Myanmar Only', 'မြန်မာသာ'))),
-                  DropdownMenuItem(value: 'en', child: Text(tr('English Only', 'အင်္ဂလိပ်သာ'))),
-                ],
-                onChanged: (v) => setState(() => _outputLang = v ?? 'bilingual'),
-              ),
-              const SizedBox(height: 20),
-              Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF0F172A),
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                child: Column(
-                  children: [
-                    Text(
-                      _fmtTime(_recordSec),
-                      style: const TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.bold, fontFamily: 'monospace'),
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: _isRecording ? Colors.redAccent : const Color(0xFF4F46E5),
-                          ),
-                          onPressed: _isProcessing ? null : _toggleRecord,
-                          icon: Icon(_isRecording ? Icons.stop : Icons.mic),
-                          label: Text(_isRecording ? tr('Stop', 'ရပ်မည်') : tr('Record', 'အသံဖမ်းမည်')),
+        child: Column(
+          children: [
+            // Branded Header
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 12, 6),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Image.asset(
+                      'assets/icon/icon.png',
+                      width: 34,
+                      height: 34,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: MinutaColors.navy,
+                          borderRadius: BorderRadius.circular(10),
                         ),
-                        const SizedBox(width: 12),
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(foregroundColor: Colors.white),
-                          onPressed: _isRecording || _isProcessing ? null : _pickAudio,
-                          icon: const Icon(Icons.upload_file),
-                          label: Text(tr('Pick File', 'ဖိုင်ရွေးမည်')),
+                        child: const Icon(Icons.graphic_eq, color: MinutaColors.cyan, size: 20),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Minuta', style: brandText(size: 19, weight: FontWeight.w800, letterSpacing: -0.4)),
+                      Text(
+                        tr('AI Voice Notes', 'AI အသံမှတ်တမ်း'),
+                        style: brandText(size: 10.5, weight: FontWeight.w500, color: MinutaColors.textSecondary),
+                      ),
+                    ],
+                  ),
+                  const Spacer(),
+                  GestureDetector(
+                    onTap: _toggleUiLang,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(99),
+                        border: Border.all(color: MinutaColors.border),
+                      ),
+                      child: Row(
+                        children: [
+                          Text(
+                            'EN',
+                            style: brandText(
+                              size: 11,
+                              weight: FontWeight.w700,
+                              color: !_isMy ? MinutaColors.indigo : MinutaColors.textSecondary,
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 5),
+                            child: Text('|', style: brandText(size: 11, color: MinutaColors.border)),
+                          ),
+                          Text(
+                            'မြန်မာ',
+                            style: myanmarBody(
+                              size: 11,
+                              weight: FontWeight.w600,
+                              color: _isMy ? MinutaColors.indigo : MinutaColors.textSecondary,
+                              height: 1.2,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: _openSettings,
+                    icon: const Icon(Icons.tune_rounded, color: MinutaColors.textPrimary, size: 21),
+                  ),
+                ],
+              ),
+            ),
+
+            // Scrollable Body
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                children: [
+                  // Hero Recorder Card
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(20, 22, 20, 22),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(24),
+                      gradient: const LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [MinutaColors.navy, MinutaColors.navySoft],
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: MinutaColors.navy.withValues(alpha: 0.25),
+                          blurRadius: 24,
+                          offset: const Offset(0, 12),
                         ),
                       ],
                     ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 14),
-              if (_selectedFile != null)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.audio_file, color: Color(0xFF4F46E5), size: 20),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _selectedFile!.path.split('/').last,
-                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.close, size: 18),
-                        onPressed: _isProcessing ? null : () => setState(() => _selectedFile = null),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ],
-                  ),
-                )
-              else
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.info_outline, color: Colors.black45, size: 18),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          tr(
-                            'Record live audio or pick a saved audio file to begin.',
-                            'အသံတိုက်ရိုက်ဖမ်းပါ သို့မဟုတ် အသံဖိုင်ရွေးပြီး စတင်နိုင်ပါသည်။',
+                    child: Column(
+                      children: [
+                        // Status pill
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: _isRecording
+                                ? MinutaColors.coral.withValues(alpha: 0.2)
+                                : Colors.white.withValues(alpha: 0.09),
+                            borderRadius: BorderRadius.circular(99),
                           ),
-                          style: const TextStyle(fontSize: 12, color: Colors.black54),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 7,
+                                height: 7,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: _isRecording ? MinutaColors.coral : MinutaColors.cyan,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                _isRecording
+                                    ? tr('Recording live', 'အသံဖမ်းနေပါသည်')
+                                    : tr('Ready to capture', 'အသံဖမ်းရန် အသင့်'),
+                                style: brandText(size: 11, weight: FontWeight.w600, color: Colors.white),
+                              ),
+                            ],
+                          ),
                         ),
+                        const SizedBox(height: 16),
+                        Text(
+                          _fmtTime(_recordSec),
+                          style: brandText(
+                            size: 40,
+                            weight: FontWeight.w700,
+                            color: Colors.white,
+                            letterSpacing: 1.5,
+                            tabular: true,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        _buildWaveform(),
+                        const SizedBox(height: 20),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            ElevatedButton.icon(
+                              onPressed: _isProcessing ? null : _toggleRecord,
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: _isRecording ? MinutaColors.coral : MinutaColors.indigo,
+                                foregroundColor: Colors.white,
+                                elevation: 0,
+                                padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 13),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                              ),
+                              icon: Icon(_isRecording ? Icons.stop_rounded : Icons.mic_rounded, size: 20),
+                              label: Text(
+                                _isRecording ? tr('Stop', 'ရပ်မည်') : tr('Record', 'အသံဖမ်းမည်'),
+                                style: brandText(size: 13.5, weight: FontWeight.w700, color: Colors.white),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            OutlinedButton.icon(
+                              onPressed: _isRecording || _isProcessing ? null : _pickAudio,
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.white,
+                                side: BorderSide(color: Colors.white.withValues(alpha: 0.24)),
+                                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                              ),
+                              icon: const Icon(Icons.upload_file_rounded, size: 18),
+                              label: Text(
+                                tr('Import', 'ဖိုင်ရွေး'),
+                                style: brandText(size: 13.5, weight: FontWeight.w600, color: Colors.white),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 20),
+
+                  // Mode Selector
+                  Text(
+                    tr('OUTPUT MODE', 'ထုတ်ယူမည့် ပုံစံ'),
+                    style: brandText(
+                      size: 11,
+                      weight: FontWeight.w700,
+                      color: MinutaColors.textSecondary,
+                      letterSpacing: 0.8,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      _buildModeTile(
+                        value: 'meeting',
+                        icon: Icons.groups_rounded,
+                        title: tr('Meeting', 'အစည်းအဝေး'),
+                        subtitle: tr('Decisions & tasks', 'ဆုံးဖြတ်ချက်များ'),
+                      ),
+                      const SizedBox(width: 10),
+                      _buildModeTile(
+                        value: 'lecture',
+                        icon: Icons.school_rounded,
+                        title: tr('Lecture', 'သင်ခန်းစာ'),
+                        subtitle: tr('Concepts & rules', 'သဘောတရားများ'),
+                      ),
+                      const SizedBox(width: 10),
+                      _buildModeTile(
+                        value: 'summary',
+                        icon: Icons.auto_awesome_rounded,
+                        title: tr('Summary', 'အနှစ်ချုပ်'),
+                        subtitle: tr('Key takeaways', 'အဓိကအချက်များ'),
                       ),
                     ],
                   ),
-                ),
-              const Spacer(),
-              if (_isProcessing) ...[
-                const LinearProgressIndicator(),
-                const SizedBox(height: 8),
-                Text(_statusText, textAlign: TextAlign.center, style: const TextStyle(fontSize: 13)),
-                const SizedBox(height: 12),
-              ],
-              FilledButton.icon(
-                onPressed: _isProcessing || _isRecording || _selectedFile == null ? null : _processAudio,
-                icon: const Icon(Icons.auto_awesome),
-                label: Text(tr('Generate Notes', 'မှတ်တမ်းထုတ်မည်')),
-                style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
+
+                  const SizedBox(height: 20),
+
+                  // Language Pill Selector
+                  Text(
+                    tr('NOTE LANGUAGE', 'မှတ်တမ်းဘာသာစကား'),
+                    style: brandText(
+                      size: 11,
+                      weight: FontWeight.w700,
+                      color: MinutaColors.textSecondary,
+                      letterSpacing: 0.8,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE9EEF5),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      children: [
+                        _buildLangChip('bilingual', tr('MM + EN', 'မြန်မာ + EN')),
+                        _buildLangChip('my', tr('Myanmar', 'မြန်မာ')),
+                        _buildLangChip('en', tr('English', 'အင်္ဂလိပ်')),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 18),
+
+                  // Selected File / Helpful Hint Card
+                  if (_selectedFile != null)
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: MinutaColors.indigo.withValues(alpha: 0.35)),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: MinutaColors.indigoSoft,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Icon(Icons.audio_file_rounded, color: MinutaColors.indigo, size: 22),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _selectedFile!.path.split('/').last,
+                                  style: brandText(size: 13, weight: FontWeight.w700),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${tr('Ready to transcribe', 'စတင်ရန် အသင့်')}${_selectedFileBytes > 0 ? ' • ${_fmtSize(_selectedFileBytes)}' : ''}',
+                                  style: brandText(size: 11.5, color: MinutaColors.emerald, weight: FontWeight.w600),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: _isProcessing
+                                ? null
+                                : () => setState(() {
+                                      _selectedFile = null;
+                                      _selectedFileBytes = 0;
+                                    }),
+                            icon: const Icon(Icons.close_rounded, size: 20, color: MinutaColors.textSecondary),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: MinutaColors.border),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(9),
+                            decoration: BoxDecoration(
+                              color: MinutaColors.bg,
+                              borderRadius: BorderRadius.circular(11),
+                            ),
+                            child: const Icon(Icons.tips_and_updates_outlined, color: MinutaColors.indigo, size: 19),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              tr(
+                                'Supports Myanmar & English code-switching for meetings, lectures, and webinars.',
+                                'အစည်းအဝေး၊ သင်တန်း၊ webinar များမှ မြန်မာ + အင်္ဂလိပ် ရောပြောသံများကို တိကျစွာ ထုတ်ပေးပါသည်။',
+                              ),
+                              style: myanmarBody(size: 11.5, color: MinutaColors.textSecondary, height: 1.5),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
               ),
-            ],
-          ),
+            ),
+
+            // Bottom Sticky Action Area
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                border: const Border(top: BorderSide(color: MinutaColors.border)),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.04),
+                    blurRadius: 12,
+                    offset: const Offset(0, -4),
+                  ),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_isProcessing) ...[
+                    Row(
+                      children: [
+                        const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2.2, color: MinutaColors.indigo),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(_statusText, style: brandText(size: 13, weight: FontWeight.w700)),
+                              if (_statusSub.isNotEmpty)
+                                Text(_statusSub, style: brandText(size: 11, color: MinutaColors.textSecondary)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(16),
+                      gradient: canGenerate
+                          ? const LinearGradient(colors: [MinutaColors.indigo, Color(0xFF6366F1)])
+                          : null,
+                      color: canGenerate ? null : const Color(0xFFE2E8F0),
+                    ),
+                    child: ElevatedButton.icon(
+                      onPressed: canGenerate ? _processAudio : null,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.transparent,
+                        shadowColor: Colors.transparent,
+                        disabledBackgroundColor: Colors.transparent,
+                        foregroundColor: Colors.white,
+                        disabledForegroundColor: MinutaColors.textSecondary,
+                        padding: const EdgeInsets.symmetric(vertical: 15),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                      ),
+                      icon: const Icon(Icons.auto_awesome_rounded, size: 19),
+                      label: Text(
+                        tr('Generate Notes', 'မှတ်တမ်းထုတ်မည်'),
+                        style: brandText(
+                          size: 14.5,
+                          weight: FontWeight.w700,
+                          color: canGenerate ? Colors.white : MinutaColors.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -509,6 +1102,29 @@ class ResultScreen extends StatelessWidget {
     return buf.toString();
   }
 
+  Widget _buildTaggedText(String raw) {
+    final match = RegExp(r'^\[([^\]]+)\]\s*(.*)$', dotAll: true).firstMatch(raw.trim());
+    if (match != null) {
+      final tag = match.group(1)!.trim();
+      final body = match.group(2)!.trim();
+      return RichText(
+        text: TextSpan(
+          children: [
+            TextSpan(
+              text: '$tag: ',
+              style: myanmarBody(size: 13.5, weight: FontWeight.w700, color: MinutaColors.textPrimary),
+            ),
+            TextSpan(
+              text: body,
+              style: myanmarBody(size: 13.5, color: const Color(0xFF334155)),
+            ),
+          ],
+        ),
+      );
+    }
+    return Text(raw, style: myanmarBody(size: 13.5, color: const Color(0xFF334155)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final summary = (output['summary'] ?? '').toString();
@@ -521,26 +1137,36 @@ class ResultScreen extends StatelessWidget {
     return DefaultTabController(
       length: 2,
       child: Scaffold(
+        backgroundColor: MinutaColors.bg,
         appBar: AppBar(
-          title: Text(_modeLabel()),
+          title: Text(_modeLabel(), style: brandText(size: 16, weight: FontWeight.w700)),
           actions: [
             IconButton(
               tooltip: tr('Copy', 'ကူးယူမည်'),
-              icon: const Icon(Icons.copy),
+              icon: const Icon(Icons.copy_rounded, size: 20),
               onPressed: () {
                 Clipboard.setData(ClipboardData(text: _buildPlainText()));
                 ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(tr('Copied cleanly!', 'ကူးယူပြီးပါပြီ'))),
+                  SnackBar(
+                    content: Text(tr('Copied cleanly!', 'ကူးယူပြီးပါပြီ')),
+                    behavior: SnackBarBehavior.floating,
+                    backgroundColor: MinutaColors.navy,
+                  ),
                 );
               },
             ),
             IconButton(
               tooltip: tr('Share', 'မျှဝေမည်'),
-              icon: const Icon(Icons.share),
+              icon: const Icon(Icons.ios_share_rounded, size: 20),
               onPressed: () => Share.share(_buildPlainText(), subject: title),
             ),
           ],
           bottom: TabBar(
+            labelColor: MinutaColors.indigo,
+            unselectedLabelColor: MinutaColors.textSecondary,
+            indicatorColor: MinutaColors.indigo,
+            indicatorWeight: 2.5,
+            labelStyle: brandText(size: 13, weight: FontWeight.w700),
             tabs: [
               Tab(text: tr('Summary', 'အနှစ်ချုပ်')),
               Tab(text: tr('Transcript', 'စာသားအပြည့်')),
@@ -555,45 +1181,175 @@ class ResultScreen extends StatelessWidget {
               ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
-                  Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 4),
-                  Text(durationText, style: const TextStyle(color: Colors.black54, fontSize: 12)),
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: MinutaColors.indigoSoft,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(
+                          _modeLabel(),
+                          style: brandText(size: 11, weight: FontWeight.w700, color: MinutaColors.indigo),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(99),
+                          border: Border.all(color: MinutaColors.border),
+                        ),
+                        child: Text(
+                          durationText,
+                          style: brandText(size: 11, weight: FontWeight.w600, color: MinutaColors.textSecondary, tabular: true),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Text(title, style: myanmarBody(size: 18, weight: FontWeight.w700, height: 1.45)),
                   const SizedBox(height: 16),
                   if (summary.isNotEmpty) ...[
-                    Text(tr('Executive Summary', 'အနှစ်ချုပ်'), style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF4F46E5))),
-                    const SizedBox(height: 6),
-                    Text(summary, style: const TextStyle(height: 1.65)),
-                    const SizedBox(height: 16),
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border: const Border(
+                          left: BorderSide(color: MinutaColors.indigo, width: 4),
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.03),
+                            blurRadius: 10,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            tr('EXECUTIVE SUMMARY', 'အနှစ်ချုပ်'),
+                            style: brandText(size: 11, weight: FontWeight.w800, color: MinutaColors.indigo, letterSpacing: 0.7),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(summary, style: myanmarBody(size: 13.5, color: MinutaColors.textPrimary)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 20),
                   ],
                   if (discussions.isNotEmpty) ...[
-                    Text(_pointsHeading(), style: const TextStyle(fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 8),
-                    ...discussions.map((d) => Card(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          child: Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: Text(d, style: const TextStyle(height: 1.6)),
+                    Text(
+                      _pointsHeading().toUpperCase(),
+                      style: brandText(size: 11, weight: FontWeight.w800, color: MinutaColors.textSecondary, letterSpacing: 0.7),
+                    ),
+                    const SizedBox(height: 10),
+                    ...discussions.map((d) => Container(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: MinutaColors.border),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                width: 6,
+                                height: 6,
+                                margin: const EdgeInsets.only(top: 9, right: 10),
+                                decoration: const BoxDecoration(
+                                  color: MinutaColors.indigo,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              Expanded(child: _buildTaggedText(d)),
+                            ],
                           ),
                         )),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 14),
                   ],
                   if (mode == 'meeting' && decisions.isNotEmpty) ...[
-                    Text(tr('Decisions', 'ဆုံးဖြတ်ချက်များ'), style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.teal)),
-                    const SizedBox(height: 6),
-                    ...decisions.map((d) => Padding(
-                          padding: const EdgeInsets.only(bottom: 6),
-                          child: Text('• $d', style: const TextStyle(height: 1.6)),
+                    Text(
+                      tr('KEY DECISIONS', 'ဆုံးဖြတ်ချက်များ'),
+                      style: brandText(size: 11, weight: FontWeight.w800, color: MinutaColors.emerald, letterSpacing: 0.7),
+                    ),
+                    const SizedBox(height: 10),
+                    ...decisions.map((d) => Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.all(13),
+                          decoration: BoxDecoration(
+                            color: MinutaColors.emeraldSoft,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: MinutaColors.emerald.withValues(alpha: 0.25)),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Padding(
+                                padding: EdgeInsets.only(top: 3, right: 8),
+                                child: Icon(Icons.check_circle_rounded, color: MinutaColors.emerald, size: 17),
+                              ),
+                              Expanded(child: Text(d, style: myanmarBody(size: 13.5, color: const Color(0xFF064E3B)))),
+                            ],
+                          ),
                         )),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 14),
                   ],
                   if (mode == 'meeting' && actions.isNotEmpty) ...[
-                    Text(tr('Action Items', 'ဆောင်ရွက်ရန်များ'), style: const TextStyle(fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 8),
-                    ...actions.map((a) => ListTile(
-                          tileColor: Colors.white,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                          title: Text((a['task'] ?? '-').toString()),
-                          subtitle: Text('${a['owner'] ?? '-'} • ${a['deadline'] ?? '-'}'),
+                    Text(
+                      tr('ACTION ITEMS', 'ဆောင်ရွက်ရန်များ'),
+                      style: brandText(size: 11, weight: FontWeight.w800, color: MinutaColors.textSecondary, letterSpacing: 0.7),
+                    ),
+                    const SizedBox(height: 10),
+                    ...actions.map((a) => Container(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: MinutaColors.border),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text((a['task'] ?? '-').toString(), style: myanmarBody(size: 13.5, weight: FontWeight.w500)),
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 8,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: MinutaColors.indigoSoft,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      (a['owner'] ?? '-').toString(),
+                                      style: brandText(size: 11, weight: FontWeight.w600, color: MinutaColors.indigo),
+                                    ),
+                                  ),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: MinutaColors.bg,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      (a['deadline'] ?? '-').toString(),
+                                      style: brandText(size: 11, weight: FontWeight.w600, color: MinutaColors.textSecondary),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
                         )),
                   ],
                 ],
@@ -603,26 +1359,46 @@ class ResultScreen extends StatelessWidget {
                 itemCount: transcript.length,
                 itemBuilder: (_, i) {
                   final t = transcript[i];
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                  final spk = (t['speaker'] ?? 'Speaker').toString();
+                  final initial = spk.isNotEmpty ? spk[0].toUpperCase() : 'S';
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: MinutaColors.border),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
                           children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text((t['speaker'] ?? 'Speaker').toString(), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF4F46E5))),
-                                Text((t['time'] ?? '').toString(), style: const TextStyle(fontSize: 11, color: Colors.black45)),
-                              ],
+                            CircleAvatar(
+                              radius: 12,
+                              backgroundColor: MinutaColors.indigoSoft,
+                              child: Text(initial, style: brandText(size: 11, weight: FontWeight.w700, color: MinutaColors.indigo)),
                             ),
-                            const SizedBox(height: 4),
-                            Text((t['text'] ?? '').toString(), style: const TextStyle(height: 1.6)),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(spk, style: brandText(size: 12.5, weight: FontWeight.w700, color: MinutaColors.indigo)),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: MinutaColors.bg,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                (t['time'] ?? '').toString(),
+                                style: brandText(size: 10.5, weight: FontWeight.w600, color: MinutaColors.textSecondary, tabular: true),
+                              ),
+                            ),
                           ],
                         ),
-                      ),
+                        const SizedBox(height: 8),
+                        Text((t['text'] ?? '').toString(), style: myanmarBody(size: 13.5, color: const Color(0xFF334155))),
+                      ],
                     ),
                   );
                 },
