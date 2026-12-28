@@ -24,7 +24,7 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Generate Android project safely (preserve lib/)
+      - name: Generate Android project safely (preserve lib/ & set app name)
         run: |
           cp -r lib /tmp/minuta_lib_backup
           if [ ! -d "android" ]; then
@@ -34,9 +34,16 @@ jobs:
           cp -r /tmp/minuta_lib_backup lib
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           grep -q "android.permission.INTERNET" "$MANIFEST" || sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO"\/>\n    <application/' "$MANIFEST"
+          sed -i 's/android:label="[^"]*"/android:label="Minuta"/' "$MANIFEST"
 
       - name: Install dependencies
         run: flutter pub get
+
+      - name: Generate Minuta launcher icons
+        run: |
+          if [ -f "assets/icon/icon.png" ]; then
+            dart run flutter_launcher_icons
+          fi
 
       - name: Build release APK
         run: flutter build apk --release
