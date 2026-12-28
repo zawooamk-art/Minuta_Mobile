@@ -24,11 +24,14 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Generate Android project & permissions
+      - name: Generate Android project safely (preserve lib/)
         run: |
+          cp -r lib /tmp/minuta_lib_backup
           if [ ! -d "android" ]; then
             flutter create --platforms=android --org com.minuta --project-name minuta_mobile .
           fi
+          rm -rf lib
+          cp -r /tmp/minuta_lib_backup lib
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           grep -q "android.permission.INTERNET" "$MANIFEST" || sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO"\/>\n    <application/' "$MANIFEST"
 
