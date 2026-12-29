@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:share_plus/share_plus.dart';
@@ -182,6 +183,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
         }
       }
     });
+    _checkForUpdates(silent: true);
   }
 
   Future<void> _saveToHistory({
@@ -440,6 +442,227 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     }
   }
 
+  static const String _appVersion = '1.0.0';
+
+  bool _isNewerVersion(String latest, String current) {
+    List<int> parse(String v) => v
+        .trim()
+        .replaceAll(RegExp(r'[^0-9.]'), '')
+        .split('.')
+        .where((e) => e.isNotEmpty)
+        .map((e) => int.tryParse(e) ?? 0)
+        .toList();
+    final l = parse(latest);
+    final c = parse(current);
+    final n = l.length > c.length ? l.length : c.length;
+    for (int i = 0; i < n; i++) {
+      final lv = i < l.length ? l[i] : 0;
+      final cv = i < c.length ? c[i] : 0;
+      if (lv > cv) return true;
+      if (lv < cv) return false;
+    }
+    return false;
+  }
+
+  Future<void> _checkForUpdates({bool silent = true}) async {
+    final base = _cleanUrl(_backendUrl);
+    if (base.isEmpty) {
+      if (!silent) {
+        _showSnack(tr('Please set Backend URL first.', 'Backend URL အရင်ထည့်ပါ။'), isError: true);
+      }
+      return;
+    }
+    try {
+      final resp = await http
+          .get(Uri.parse('$base/api/app-version'))
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode != 200) {
+        if (!silent) {
+          _showSnack(tr('Could not check updates right now.', 'Update စစ်၍မရသေးပါ။'), isError: true);
+        }
+        return;
+      }
+      final data = jsonDecode(resp.body) as Map<String, dynamic>;
+      final latest = (data['latest_version'] ?? _appVersion).toString().trim();
+      final minSupported = (data['min_supported_version'] ?? _appVersion).toString().trim();
+      final url = (data['download_url'] ?? 'https://github.com/zawooamk-art/Minuta_Mobile/releases/latest').toString().trim();
+      final notes = (data['release_notes'] ?? '').toString().trim();
+      final force = _isNewerVersion(minSupported, _appVersion);
+
+      if (!_isNewerVersion(latest, _appVersion)) {
+        if (!silent && mounted) {
+          _showSnack(tr('You are up to date (v$_appVersion)', 'နောက်ဆုံးဗားရှင်း (v$_appVersion) ဖြစ်နေပါပြီ'));
+        }
+        return;
+      }
+      if (!mounted) return;
+      showDialog(
+        context: context,
+        barrierDismissible: !force,
+        builder: (dCtx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Row(
+            children: [
+              const Icon(Icons.system_update_rounded, color: MinutaColors.indigo),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  tr('Update Available (v$latest)', 'ဗားရှင်းအသစ် ထွက်ပါပြီ (v$latest)'),
+                  style: brandText(size: 16, weight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                tr(
+                  'Current version: v$_appVersion. Copy the link below to download the latest APK.',
+                  'လက်ရှိဗားရှင်း: v$_appVersion။ အောက်ပါ link ကို copy ကူးပြီး APK အသစ်ဒေါင်းလုဒ်ဆွဲပါ။',
+                ),
+                style: brandText(size: 13, color: MinutaColors.textSecondary, height: 1.45),
+              ),
+              if (notes.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: MinutaColors.surfaceAlt,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(notes, style: brandText(size: 12, color: MinutaColors.textPrimary)),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            if (!force)
+              TextButton(
+                onPressed: () => Navigator.pop(dCtx),
+                child: Text(tr('Later', 'နောက်မှ'), style: brandText(color: MinutaColors.textSecondary)),
+              ),
+            TextButton(
+              onPressed: () => Share.share(url),
+              child: Text(tr('Share', 'Share'), style: brandText(color: MinutaColors.indigo, weight: FontWeight.w600)),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: MinutaColors.indigo),
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: url));
+                Navigator.pop(dCtx);
+                _showSnack(tr('Download link copied!', 'Download link copy ကူးပြီးပါပြီ'));
+              },
+              child: Text(tr('Copy Link', 'Link ကူးမည်'), style: brandText(color: Colors.white, weight: FontWeight.w600)),
+            ),
+          ],
+        ),
+      );
+    } catch (_) {
+      if (!silent && mounted) {
+        _showSnack(tr('Network error while checking updates.', 'Update စစ်ရာတွင် အင်တာနက် error ရှိပါသည်။'), isError: true);
+      }
+    }
+  }
+
+  Future<void> _openSupportSheet() async {
+    String supportUrl = '';
+    try {
+      final base = _cleanUrl(_backendUrl);
+      if (base.isNotEmpty) {
+        final resp = await http.get(Uri.parse('$base/api/app-version')).timeout(const Duration(seconds: 6));
+        if (resp.statusCode == 200) {
+          final data = jsonDecode(resp.body) as Map<String, dynamic>;
+          supportUrl = (data['support_url'] ?? '').toString().trim();
+        }
+      }
+    } catch (_) {}
+
+    if (!mounted) return;
+    final debugInfo = 'Minuta v$_appVersion | Mode: ${_mode.toUpperCase()} | Lang: $_outputLang | Backend: ${_cleanUrl(_backendUrl)}';
+    showDialog(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Row(
+          children: [
+            const Icon(Icons.support_agent_rounded, color: MinutaColors.indigo),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                tr('Help & Bug Report', 'အကူအညီနှင့် Bug တင်ပြရန်'),
+                style: brandText(size: 16, weight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              tr(
+                'When reporting a bug, please send:\n1. Screenshot\n2. Audio length & mode\n3. Phone model (Wi-Fi / 4G)',
+                'Error တင်ပြတဲ့အခါ အောက်က ၃ ခု ပို့ပေးပါ:\n၁။ Screenshot\n၂။ အသံဖိုင်အရှည်နှင့် mode\n၃။ ဖုန်းအမျိုးအစား (Wi-Fi / 4G)',
+              ),
+              style: brandText(size: 13, color: MinutaColors.textSecondary, height: 1.5),
+            ),
+            if (supportUrl.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: MinutaColors.surfaceAlt,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: SelectableText(supportUrl, style: brandText(size: 12, color: MinutaColors.indigo, weight: FontWeight.w600)),
+              ),
+            ],
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: Colors.grey.shade100,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(debugInfo, style: brandText(size: 10.5, color: MinutaColors.textSecondary)),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: debugInfo));
+              Navigator.pop(dCtx);
+              _showSnack(tr('Debug info copied!', 'Debug info copy ကူးပြီးပါပြီ'));
+            },
+            child: Text(tr('Copy Info', 'Info ကူးမည်'), style: brandText(color: MinutaColors.indigo, weight: FontWeight.w600)),
+          ),
+          if (supportUrl.isNotEmpty)
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: MinutaColors.indigo),
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: supportUrl));
+                Navigator.pop(dCtx);
+                _showSnack(tr('Support link copied!', 'Support link copy ကူးပြီးပါပြီ'));
+              },
+              child: Text(tr('Copy Support', 'Support ကူးမည်'), style: brandText(color: Colors.white, weight: FontWeight.w600)),
+            )
+          else
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: MinutaColors.indigo),
+              onPressed: () => Navigator.pop(dCtx),
+              child: Text(tr('OK', 'အိုကေ'), style: brandText(color: Colors.white, weight: FontWeight.w600)),
+            ),
+        ],
+      ),
+    );
+  }
+
   void _openSettings() {
     final urlCtrl = TextEditingController(text: _backendUrl);
     final passCtrl = TextEditingController(text: _passcode);
@@ -459,7 +682,8 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
           20,
           MediaQuery.of(ctx).viewInsets.bottom + MediaQuery.of(ctx).padding.bottom + 20,
         ),
-        child: Column(
+        child: SingleChildScrollView(
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -489,7 +713,44 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
             _settingsField(passCtrl, tr('Access Passcode', 'Access Passcode'), Icons.lock_outline, obscure: true),
             const SizedBox(height: 12),
             _settingsField(keyCtrl, tr('Gemini API Key (Optional)', 'Gemini API Key (Optional)'), Icons.key_outlined, obscure: true),
-            const SizedBox(height: 20),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => _checkForUpdates(silent: false),
+                    icon: const Icon(Icons.system_update_outlined, size: 17, color: MinutaColors.indigo),
+                    label: Text(tr('Check Update', 'Update စစ်'), style: brandText(size: 12, weight: FontWeight.w600, color: MinutaColors.indigo)),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      side: const BorderSide(color: MinutaColors.border),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _openSupportSheet,
+                    icon: const Icon(Icons.support_agent_outlined, size: 17, color: MinutaColors.indigo),
+                    label: Text(tr('Support', 'အကူအညီ'), style: brandText(size: 12, weight: FontWeight.w600, color: MinutaColors.indigo)),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      side: const BorderSide(color: MinutaColors.border),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Center(
+              child: Text(
+                'Minuta v$_appVersion',
+                style: brandText(size: 11, color: MinutaColors.textSecondary),
+              ),
+            ),
+            const SizedBox(height: 14),
             Row(
               children: [
                 Expanded(
@@ -532,6 +793,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
               ],
             ),
           ],
+        ),
         ),
       ),
     );
