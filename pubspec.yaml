@@ -16,6 +16,7 @@ dependencies:
   record: ^6.0.0
   path_provider: ^2.1.4
   google_fonts: ^6.2.1
+  wakelock_plus: ^1.2.10
 
 dev_dependencies:
   flutter_test:
