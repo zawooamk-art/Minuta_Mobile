@@ -530,7 +530,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                   width: double.infinity,
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: MinutaColors.surfaceAlt,
+                    color: MinutaColors.indigoSoft,
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Text(notes, style: brandText(size: 12, color: MinutaColors.textPrimary)),
@@ -615,7 +615,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                 width: double.infinity,
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: MinutaColors.surfaceAlt,
+                  color: MinutaColors.indigoSoft,
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: SelectableText(supportUrl, style: brandText(size: 12, color: MinutaColors.indigo, weight: FontWeight.w600)),
@@ -827,13 +827,13 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     );
   }
 
-  void _showSnack(String msg) {
+  void _showSnack(String msg, {bool isError = false}) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(msg, style: brandText(size: 13, color: Colors.white)),
         behavior: SnackBarBehavior.floating,
-        backgroundColor: MinutaColors.navy,
+        backgroundColor: isError ? MinutaColors.coral : MinutaColors.navy,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
     );
