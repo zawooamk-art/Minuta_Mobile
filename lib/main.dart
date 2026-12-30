@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'api_service.dart';
 
@@ -442,7 +443,25 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     }
   }
 
-  static const String _appVersion = '1.0.0';
+  static const String _appVersion = '1.0.1';
+
+  Future<void> _openExternalUrl(String rawUrl) async {
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (uri == null) {
+      _showSnack(tr('Invalid link.', 'Link မှားနေပါသည်။'), isError: true);
+      return;
+    }
+    try {
+      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!ok) {
+        await Clipboard.setData(ClipboardData(text: rawUrl.trim()));
+        _showSnack(tr('Could not open app — link copied!', 'တိုက်ရိုက်ဖွင့်မရပါ — link copy ကူးပေးထားပါသည်'));
+      }
+    } catch (_) {
+      await Clipboard.setData(ClipboardData(text: rawUrl.trim()));
+      _showSnack(tr('Could not open app — link copied!', 'တိုက်ရိုက်ဖွင့်မရပါ — link copy ကူးပေးထားပါသည်'));
+    }
+  }
 
   bool _isNewerVersion(String latest, String current) {
     List<int> parse(String v) => v
@@ -519,8 +538,8 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
             children: [
               Text(
                 tr(
-                  'Current version: v$_appVersion. Copy the link below to download the latest APK.',
-                  'လက်ရှိဗားရှင်း: v$_appVersion။ အောက်ပါ link ကို copy ကူးပြီး APK အသစ်ဒေါင်းလုဒ်ဆွဲပါ။',
+                  'Current version: v$_appVersion. Tap Download to get the latest APK.',
+                  'လက်ရှိဗားရှင်း: v$_appVersion။ ဒေါင်းမည် ကိုနှိပ်ပြီး APK အသစ်ဒေါင်းလုဒ်ဆွဲပါ။',
                 ),
                 style: brandText(size: 13, color: MinutaColors.textSecondary, height: 1.45),
               ),
@@ -551,11 +570,10 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
             FilledButton(
               style: FilledButton.styleFrom(backgroundColor: MinutaColors.indigo),
               onPressed: () {
-                Clipboard.setData(ClipboardData(text: url));
                 Navigator.pop(dCtx);
-                _showSnack(tr('Download link copied!', 'Download link copy ကူးပြီးပါပြီ'));
+                _openExternalUrl(url);
               },
-              child: Text(tr('Copy Link', 'Link ကူးမည်'), style: brandText(color: Colors.white, weight: FontWeight.w600)),
+              child: Text(tr('Download', 'ဒေါင်းမည်'), style: brandText(color: Colors.white, weight: FontWeight.w600)),
             ),
           ],
         ),
@@ -611,14 +629,32 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
             ),
             if (supportUrl.isNotEmpty) ...[
               const SizedBox(height: 12),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: MinutaColors.indigoSoft,
-                  borderRadius: BorderRadius.circular(10),
+              InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () {
+                  Navigator.pop(dCtx);
+                  _openExternalUrl(supportUrl);
+                },
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: MinutaColors.indigoSoft,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.open_in_new_rounded, size: 16, color: MinutaColors.indigo),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          tr('Tap to join Telegram Group', 'Telegram Group သို့ ဝင်ရန်နှိပ်ပါ'),
+                          style: brandText(size: 12.5, color: MinutaColors.indigo, weight: FontWeight.w700),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                child: SelectableText(supportUrl, style: brandText(size: 12, color: MinutaColors.indigo, weight: FontWeight.w600)),
               ),
             ],
             const SizedBox(height: 10),
@@ -643,14 +679,14 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
             child: Text(tr('Copy Info', 'Info ကူးမည်'), style: brandText(color: MinutaColors.indigo, weight: FontWeight.w600)),
           ),
           if (supportUrl.isNotEmpty)
-            FilledButton(
+            FilledButton.icon(
               style: FilledButton.styleFrom(backgroundColor: MinutaColors.indigo),
               onPressed: () {
-                Clipboard.setData(ClipboardData(text: supportUrl));
                 Navigator.pop(dCtx);
-                _showSnack(tr('Support link copied!', 'Support link copy ကူးပြီးပါပြီ'));
+                _openExternalUrl(supportUrl);
               },
-              child: Text(tr('Copy Support', 'Support ကူးမည်'), style: brandText(color: Colors.white, weight: FontWeight.w600)),
+              icon: const Icon(Icons.send_rounded, size: 16, color: Colors.white),
+              label: Text(tr('Open Telegram', 'Telegram ဖွင့်မည်'), style: brandText(color: Colors.white, weight: FontWeight.w600)),
             )
           else
             FilledButton(
