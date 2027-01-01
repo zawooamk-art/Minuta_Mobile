@@ -1477,7 +1477,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   }
 }
 
-class ResultScreen extends StatelessWidget {
+class ResultScreen extends StatefulWidget {
   final bool isMy;
   final String mode;
   final String title;
@@ -1495,7 +1495,162 @@ class ResultScreen extends StatelessWidget {
     required this.transcript,
   });
 
+  @override
+  State<ResultScreen> createState() => _ResultScreenState();
+}
+
+class _ResultScreenState extends State<ResultScreen> {
+  late String _mode;
+  late String _title;
+  late Map<String, dynamic> _output;
+  bool _isSwitchingMode = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _mode = widget.mode;
+    _title = widget.title;
+    _output = Map<String, dynamic>.from(widget.output);
+  }
+
+  bool get isMy => widget.isMy;
+  String get durationText => widget.durationText;
+  List<Map<String, dynamic>> get transcript => widget.transcript;
+  String get mode => _mode;
+  String get title => _title;
+  Map<String, dynamic> get output => _output;
+
   String tr(String en, String my) => isMy ? my : en;
+
+  Future<void> _switchMode(String newMode) async {
+    if (newMode == _mode || _isSwitchingMode) return;
+    if (transcript.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(tr('No transcript available to re-summarize.', 'ပြန်အနှစ်ချုပ်ရန် Transcript မရှိပါ။')),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: MinutaColors.coral,
+        ),
+      );
+      return;
+    }
+    setState(() => _isSwitchingMode = true);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final rawUrl = (prefs.getString('backend_url') ?? 'https://minuta-mobile-backend.onrender.com').trim();
+      final cleanUrl = rawUrl.endsWith('/') ? rawUrl.substring(0, rawUrl.length - 1) : rawUrl;
+      final passcode = (prefs.getString('passcode') ?? '').trim();
+      final apiKey = (prefs.getString('api_key') ?? '').trim();
+      final normalizedTx = transcript
+          .map((seg) => {
+                'time': (seg['time'] ?? '').toString(),
+                'speaker': (seg['speaker'] ?? 'Speaker').toString(),
+                'text': (seg['text'] ?? '').toString(),
+              })
+          .toList();
+      final res = await http
+          .post(
+            Uri.parse('$cleanUrl/api/summarize'),
+            headers: {
+              'Content-Type': 'application/json',
+              if (passcode.isNotEmpty) 'x-passcode': passcode,
+              if (apiKey.isNotEmpty) 'x-gemini-key': apiKey,
+            },
+            body: jsonEncode({
+              'transcript': normalizedTx,
+              'mode': newMode,
+              'title': _title,
+            }),
+          )
+          .timeout(const Duration(seconds: 90));
+      if (res.statusCode != 200) {
+        String msg = 'HTTP ${res.statusCode}';
+        try {
+          final errJson = jsonDecode(res.body);
+          if (errJson is Map && errJson['detail'] != null) {
+            msg = errJson['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(msg);
+      }
+      final data = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+      if (!mounted) return;
+      setState(() {
+        _mode = newMode;
+        if ((data['title'] ?? '').toString().trim().isNotEmpty) {
+          _title = data['title'].toString().trim();
+        }
+        if (data['output'] is Map) {
+          _output = Map<String, dynamic>.from(data['output'] as Map);
+        }
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(tr('Switched to ${_modeLabel()}!', '${_modeLabel()} သို့ ပြောင်းပြီးပါပြီ!')),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: MinutaColors.emerald,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(tr('Mode switch failed: $e', 'Mode ပြောင်းမရပါ: $e')),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: MinutaColors.coral,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isSwitchingMode = false);
+      }
+    }
+  }
+
+  Widget _buildModeSwitchRow() {
+    final items = [
+      ('meeting', tr('Meeting', 'Meeting')),
+      ('lecture', tr('Lecture', 'Lecture')),
+      ('summary', tr('Summary', 'Summary')),
+    ];
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: MinutaColors.border),
+      ),
+      child: Row(
+        children: items.map((entry) {
+          final val = entry.$1;
+          final label = entry.$2;
+          final active = _mode == val;
+          return Expanded(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: (_isSwitchingMode || active) ? null : () => _switchMode(val),
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                decoration: BoxDecoration(
+                  color: active ? MinutaColors.indigo : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  label,
+                  style: brandText(
+                    size: 12,
+                    weight: FontWeight.w700,
+                    color: active ? Colors.white : MinutaColors.textSecondary,
+                  ),
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
 
   String _modeLabel() {
     if (mode == 'lecture') return tr('Lecture Note', 'သင်ခန်းစာမှတ်စု');
@@ -2048,6 +2203,37 @@ th, td { border: 1px solid #cbd5e1; padding: 7px 9px; text-align: left; vertical
                   ),
                   const SizedBox(height: 10),
                   Text(title, style: myanmarBody(size: 18, weight: FontWeight.w700, height: 1.45)),
+                  const SizedBox(height: 12),
+                  _buildModeSwitchRow(),
+                  if (_isSwitchingMode) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                      decoration: BoxDecoration(
+                        color: MinutaColors.indigoSoft,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: MinutaColors.indigo),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              tr(
+                                'Re-summarizing existing transcript (no re-transcription)...',
+                                'ရှိပြီးသား Transcript ကနေ ပြန်အနှစ်ချုပ်နေပါသည်...',
+                              ),
+                              style: myanmarBody(size: 12, color: MinutaColors.indigo, height: 1.4),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 16),
                   if (summary.isNotEmpty) ...[
                     Container(
