@@ -443,7 +443,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     }
   }
 
-  static const String _appVersion = '1.0.1';
+  static const String _appVersion = '1.0.2';
 
   Future<void> _openExternalUrl(String rawUrl) async {
     final uri = Uri.tryParse(rawUrl.trim());
@@ -1509,6 +1509,299 @@ class ResultScreen extends StatelessWidget {
     return tr('Key Points', 'ဆွေးနွေးချက်များ');
   }
 
+  String _escapeHtml(String s) {
+    return s
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
+  }
+
+  String _sanitizeFilename(String raw) {
+    final cleaned = raw.replaceAll(RegExp(r'[\\/:*?"<>|\r\n]+'), '_').trim();
+    if (cleaned.isEmpty) return 'minuta_note';
+    return cleaned.length > 60 ? cleaned.substring(0, 60) : cleaned;
+  }
+
+  String _buildWordHtml({bool transcriptOnly = false}) {
+    final now = DateTime.now();
+    final dateStr =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final label = transcriptOnly ? 'FULL TRANSCRIPT' : _modeLabel().toUpperCase();
+    final body = StringBuffer()
+      ..writeln('<div class="doc-header">')
+      ..writeln('<div class="brand">MINUTA &middot; ${_escapeHtml(label)}</div>')
+      ..writeln('<h1>${_escapeHtml(title.isEmpty ? 'Minuta Note' : title)}</h1>')
+      ..writeln(
+        '<p class="meta"><strong>Duration:</strong> ${_escapeHtml(durationText)}'
+        ' &nbsp;&bull;&nbsp; <strong>Exported:</strong> $dateStr</p>',
+      )
+      ..writeln('</div>');
+
+    if (!transcriptOnly) {
+      final summary = (output['summary'] ?? '').toString().trim();
+      if (summary.isNotEmpty) {
+        final heading = mode == 'lecture' ? 'Lecture Overview' : 'Executive Summary';
+        body.writeln(
+          '<div class="summary-box"><h2>$heading</h2>'
+          '<p>${_escapeHtml(summary)}</p></div>',
+        );
+      }
+      final discussions = List<String>.from(output['discussions'] ?? []);
+      if (discussions.isNotEmpty) {
+        body.writeln('<h2>${_escapeHtml(_pointsHeading())}</h2><ul>');
+        for (final d in discussions) {
+          final m = RegExp(r'^\[([^\]]+)\]\s*(.*)$', dotAll: true).firstMatch(d.trim());
+          if (m != null) {
+            body.writeln(
+              '<li><strong>${_escapeHtml(m.group(1)!.trim())}:</strong> '
+              '${_escapeHtml(m.group(2)!.trim())}</li>',
+            );
+          } else {
+            body.writeln('<li>${_escapeHtml(d)}</li>');
+          }
+        }
+        body.writeln('</ul>');
+      }
+      if (mode == 'meeting') {
+        final decisions = List<String>.from(output['decisions'] ?? []);
+        if (decisions.isNotEmpty) {
+          body.writeln('<h2>Key Decisions</h2><ul class="decisions">');
+          for (final d in decisions) {
+            body.writeln('<li>${_escapeHtml(d)}</li>');
+          }
+          body.writeln('</ul>');
+        }
+        final actions = List<Map<String, dynamic>>.from(
+          (output['actionItems'] as List? ?? []).map((e) => Map<String, dynamic>.from(e)),
+        );
+        if (actions.isNotEmpty) {
+          body.writeln(
+            '<h2>Action Items</h2><table><thead><tr>'
+            '<th style="width:22%;">Owner</th><th>Task</th>'
+            '<th style="width:18%;">Deadline</th></tr></thead><tbody>',
+          );
+          for (final a in actions) {
+            body.writeln(
+              '<tr><td><strong>${_escapeHtml((a['owner'] ?? '-').toString())}</strong></td>'
+              '<td>${_escapeHtml((a['task'] ?? a['item'] ?? '-').toString())}</td>'
+              '<td>${_escapeHtml((a['deadline'] ?? a['due'] ?? 'TBD').toString())}</td></tr>',
+            );
+          }
+          body.writeln('</tbody></table>');
+        }
+      } else if (mode == 'lecture') {
+        final keyTerms = List<Map<String, dynamic>>.from(
+          (output['keyTerms'] as List? ?? []).map((e) => Map<String, dynamic>.from(e)),
+        );
+        if (keyTerms.isNotEmpty) {
+          body.writeln('<h2>Key Terms &amp; Definitions</h2><ul>');
+          for (final t in keyTerms) {
+            body.writeln(
+              '<li><strong>${_escapeHtml((t['term'] ?? '').toString())}:</strong> '
+              '${_escapeHtml((t['definition'] ?? '').toString())}</li>',
+            );
+          }
+          body.writeln('</ul>');
+        }
+        final examTips = List<String>.from(output['examTips'] ?? []);
+        if (examTips.isNotEmpty) {
+          body.writeln('<h2>Exam Tips &amp; Watch-Outs</h2><ul class="decisions">');
+          for (final tip in examTips) {
+            body.writeln('<li>${_escapeHtml(tip)}</li>');
+          }
+          body.writeln('</ul>');
+        }
+        final rawSelfCheck = output['selfCheck'] as List? ?? [];
+        if (rawSelfCheck.isNotEmpty) {
+          body.writeln('<h2>Quick Self-Check</h2><ol>');
+          for (final item in rawSelfCheck) {
+            if (item is Map) {
+              final q = (item['q'] ?? item['question'] ?? '').toString();
+              final a = (item['a'] ?? item['answer'] ?? '').toString();
+              body.writeln('<li><strong>${_escapeHtml(q)}</strong>');
+              if (a.isNotEmpty) {
+                body.writeln('<br/>&rarr; ${_escapeHtml(a)}');
+              }
+              body.writeln('</li>');
+            } else {
+              body.writeln('<li>${_escapeHtml(item.toString())}</li>');
+            }
+          }
+          body.writeln('</ol>');
+        }
+      }
+    } else {
+      if (transcript.isNotEmpty) {
+        body.writeln('<div class="transcript-only">');
+        for (final t in transcript) {
+          final timeStr = _escapeHtml((t['time'] ?? '').toString());
+          final spkStr = _escapeHtml((t['speaker'] ?? '').toString());
+          final txtStr = _escapeHtml((t['text'] ?? '').toString());
+          body.writeln(
+            '<p class="tx-line"><span class="tx-meta">[$timeStr] $spkStr:</span> $txtStr</p>',
+          );
+        }
+        body.writeln('</div>');
+      } else {
+        body.writeln('<p>No transcript available.</p>');
+      }
+    }
+
+    const css = """
+@page { size: A4; margin: 15mm 14mm; }
+* { box-sizing: border-box; }
+body { font-family: 'Noto Sans Myanmar', 'Pyidaungsu', 'Segoe UI', sans-serif; font-size: 10.5pt; line-height: 1.7; color: #0f172a; margin: 0 auto; padding: 16px; }
+.doc-header { border-bottom: 2px solid #4f46e5; padding-bottom: 10px; margin-bottom: 16px; }
+.brand { font-size: 8.5pt; font-weight: 700; letter-spacing: 0.08em; color: #4f46e5; margin-bottom: 4px; }
+h1 { font-size: 16.5pt; line-height: 1.35; margin: 0 0 6px; color: #0f172a; }
+.meta { color: #475569; font-size: 9pt; margin: 0; }
+h2 { font-size: 11.5pt; margin: 16px 0 8px; padding-bottom: 3px; border-bottom: 1px solid #cbd5e1; color: #1e293b; }
+.summary-box { background: #f8fafc; border-left: 4px solid #4f46e5; padding: 12px 14px; border-radius: 4px; margin-bottom: 14px; }
+.summary-box h2 { margin-top: 0; border: none; padding: 0; color: #4f46e5; font-size: 10pt; text-transform: uppercase; letter-spacing: 0.05em; }
+.summary-box p { margin: 4px 0 0; }
+ul, ol { margin: 6px 0 12px; padding-left: 20px; }
+li { margin-bottom: 5px; }
+ul.decisions li { background: #ecfdf5; border-left: 3px solid #059669; list-style: none; margin-left: -20px; padding: 6px 10px; border-radius: 3px; }
+table { border-collapse: collapse; width: 100%; margin-top: 6px; font-size: 9.5pt; }
+th { background: #f1f5f9; font-weight: 700; color: #334155; }
+th, td { border: 1px solid #cbd5e1; padding: 7px 9px; text-align: left; vertical-align: top; }
+.transcript-only { margin-top: 4px; }
+.tx-line { margin: 2px 0; font-size: 9pt; line-height: 1.5; }
+.tx-meta { color: #3730a3; font-weight: 600; }
+""";
+
+    return '<!DOCTYPE html>'
+        '<html xmlns:o="urn:schemas-microsoft-com:office:office" '
+        'xmlns:w="urn:schemas-microsoft-com:office:word">'
+        '<head><meta charset="utf-8">'
+        '<title>${_escapeHtml(title.isEmpty ? 'Minuta Note' : title)}</title>'
+        '<style>$css</style></head><body>$body</body></html>';
+  }
+
+  Future<void> _exportWordDoc(
+    BuildContext context, {
+    required bool transcriptOnly,
+  }) async {
+    try {
+      if (transcriptOnly && transcript.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(tr('No transcript to export yet.', 'ထုတ်ရန် Transcript မရှိသေးပါ။')),
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: MinutaColors.coral,
+          ),
+        );
+        return;
+      }
+      final html = '\uFEFF${_buildWordHtml(transcriptOnly: transcriptOnly)}';
+      final dir = await getTemporaryDirectory();
+      final baseName = _sanitizeFilename(title);
+      final fileName = transcriptOnly ? '${baseName}_Transcript.doc' : '$baseName.doc';
+      final file = File('${dir.path}/$fileName');
+      await file.writeAsBytes(utf8.encode(html), flush: true);
+      await Share.shareXFiles(
+        [XFile(file.path, mimeType: 'application/msword')],
+        subject: transcriptOnly ? '$title (Transcript)' : title,
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(tr('Export failed: $e', 'ဖိုင်ထုတ်မရပါ: $e')),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: MinutaColors.coral,
+        ),
+      );
+    }
+  }
+
+  void _showExportSheet(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: MinutaColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: MinutaColors.border,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                tr('Export Word (.doc)', 'Word (.doc) ဖိုင်ထုတ်မည်'),
+                style: brandText(size: 16, weight: FontWeight.w700),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                tr(
+                  'Choose whether to export the clean note or full transcript.',
+                  'အနှစ်ချုပ် သီးသန့် (သို့) စာသားအပြည့် သီးသန့် ရွေးချယ်ထုတ်နိုင်ပါသည်။',
+                ),
+                style: myanmarBody(size: 12.5, color: MinutaColors.textSecondary, height: 1.5),
+              ),
+              const SizedBox(height: 14),
+              ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: const BorderSide(color: MinutaColors.border),
+                ),
+                tileColor: MinutaColors.indigoSoft,
+                leading: const Icon(Icons.description_rounded, color: MinutaColors.indigo),
+                title: Text(
+                  '${_modeLabel()} (.doc)',
+                  style: brandText(size: 14, weight: FontWeight.w700, color: MinutaColors.navy),
+                ),
+                subtitle: Text(
+                  tr('Clean summary only (1–3 pages)', 'အနှစ်ချုပ် သီးသန့် (1–3 မျက်နှာ)'),
+                  style: myanmarBody(size: 12, color: MinutaColors.textSecondary, height: 1.4),
+                ),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _exportWordDoc(context, transcriptOnly: false);
+                },
+              ),
+              const SizedBox(height: 10),
+              ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: const BorderSide(color: MinutaColors.border),
+                ),
+                leading: const Icon(Icons.notes_rounded, color: MinutaColors.textSecondary),
+                title: Text(
+                  tr('Transcript Only (.doc)', 'စာသားအပြည့် သီးသန့် (.doc)'),
+                  style: brandText(size: 14, weight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  tr('Compact speaker transcript', 'စကားပြောစာသားအပြည့် (ကျစ်လစ်ပုံစံ)'),
+                  style: myanmarBody(size: 12, color: MinutaColors.textSecondary, height: 1.4),
+                ),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _exportWordDoc(context, transcriptOnly: true);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   String _buildPlainText() {
     final buf = StringBuffer()
       ..writeln(title)
@@ -1649,6 +1942,11 @@ class ResultScreen extends StatelessWidget {
                   ),
                 );
               },
+            ),
+            IconButton(
+              tooltip: tr('Export Word (.doc)', 'Word (.doc) ထုတ်မည်'),
+              icon: const Icon(Icons.description_outlined, size: 20),
+              onPressed: () => _showExportSheet(context),
             ),
             IconButton(
               tooltip: tr('Share', 'မျှဝေမည်'),
