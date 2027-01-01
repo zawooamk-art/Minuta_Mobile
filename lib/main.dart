@@ -1695,9 +1695,53 @@ th, td { border: 1px solid #cbd5e1; padding: 7px 9px; text-align: left; vertical
         );
         return;
       }
-      final html = '\uFEFF${_buildWordHtml(transcriptOnly: transcriptOnly)}';
       final dir = await getTemporaryDirectory();
       final baseName = _sanitizeFilename(title);
+
+      // Prefer real .docx from backend so mobile viewers keep formatting & Myanmar shaping
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final rawUrl = (prefs.getString('backend_url') ?? 'https://minuta-mobile-backend.onrender.com').trim();
+        final cleanUrl = rawUrl.endsWith('/') ? rawUrl.substring(0, rawUrl.length - 1) : rawUrl;
+        final passcode = (prefs.getString('passcode') ?? '').trim();
+        final uri = Uri.parse('$cleanUrl/api/export-docx');
+        final res = await http
+            .post(
+              uri,
+              headers: {
+                'Content-Type': 'application/json',
+                if (passcode.isNotEmpty) 'x-passcode': passcode,
+              },
+              body: jsonEncode({
+                'title': title,
+                'mode': mode,
+                'duration_text': durationText,
+                'output': output,
+                'transcript': transcript,
+                'transcript_only': transcriptOnly,
+              }),
+            )
+            .timeout(const Duration(seconds: 30));
+        if (res.statusCode == 200 && res.bodyBytes.isNotEmpty) {
+          final fileName = transcriptOnly ? '${baseName}_Transcript.docx' : '$baseName.docx';
+          final file = File('${dir.path}/$fileName');
+          await file.writeAsBytes(res.bodyBytes, flush: true);
+          await Share.shareXFiles(
+            [
+              XFile(
+                file.path,
+                mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+              ),
+            ],
+            subject: transcriptOnly ? '$title (Transcript)' : title,
+          );
+          return;
+        }
+      } catch (_) {
+        // Fallback to local HTML .doc if offline or backend is waking up
+      }
+
+      final html = '\uFEFF${_buildWordHtml(transcriptOnly: transcriptOnly)}';
       final fileName = transcriptOnly ? '${baseName}_Transcript.doc' : '$baseName.doc';
       final file = File('${dir.path}/$fileName');
       await file.writeAsBytes(utf8.encode(html), flush: true);
@@ -1743,7 +1787,7 @@ th, td { border: 1px solid #cbd5e1; padding: 7px 9px; text-align: left; vertical
               ),
               const SizedBox(height: 16),
               Text(
-                tr('Export Word (.doc)', 'Word (.doc) ဖိုင်ထုတ်မည်'),
+                tr('Export Word (.docx)', 'Word (.docx) ဖိုင်ထုတ်မည်'),
                 style: brandText(size: 16, weight: FontWeight.w700),
               ),
               const SizedBox(height: 4),
@@ -1763,7 +1807,7 @@ th, td { border: 1px solid #cbd5e1; padding: 7px 9px; text-align: left; vertical
                 tileColor: MinutaColors.indigoSoft,
                 leading: const Icon(Icons.description_rounded, color: MinutaColors.indigo),
                 title: Text(
-                  '${_modeLabel()} (.doc)',
+                  '${_modeLabel()} (.docx)',
                   style: brandText(size: 14, weight: FontWeight.w700, color: MinutaColors.navy),
                 ),
                 subtitle: Text(
@@ -1783,7 +1827,7 @@ th, td { border: 1px solid #cbd5e1; padding: 7px 9px; text-align: left; vertical
                 ),
                 leading: const Icon(Icons.notes_rounded, color: MinutaColors.textSecondary),
                 title: Text(
-                  tr('Transcript Only (.doc)', 'စာသားအပြည့် သီးသန့် (.doc)'),
+                  tr('Transcript Only (.docx)', 'စာသားအပြည့် သီးသန့် (.docx)'),
                   style: brandText(size: 14, weight: FontWeight.w700),
                 ),
                 subtitle: Text(
@@ -1944,7 +1988,7 @@ th, td { border: 1px solid #cbd5e1; padding: 7px 9px; text-align: left; vertical
               },
             ),
             IconButton(
-              tooltip: tr('Export Word (.doc)', 'Word (.doc) ထုတ်မည်'),
+              tooltip: tr('Export Word (.docx)', 'Word (.docx) ထုတ်မည်'),
               icon: const Icon(Icons.description_outlined, size: 20),
               onPressed: () => _showExportSheet(context),
             ),
