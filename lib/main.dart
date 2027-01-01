@@ -443,7 +443,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     }
   }
 
-  static const String _appVersion = '1.0.2';
+  static const String _appVersion = '1.0.3';
 
   Future<void> _openExternalUrl(String rawUrl) async {
     final uri = Uri.tryParse(rawUrl.trim());
