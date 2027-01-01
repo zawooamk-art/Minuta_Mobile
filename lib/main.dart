@@ -130,6 +130,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   Timer? _recordTimer;
   File? _selectedFile;
   int _selectedFileBytes = 0;
+  String? _selectedUrl;
 
   bool _isProcessing = false;
   String _statusText = '';
@@ -264,6 +265,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
         _isRecording = false;
         _selectedFile = saved;
         _selectedFileBytes = size;
+        _selectedUrl = null;
       });
       return;
     }
@@ -297,6 +299,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       setState(() {
         _selectedFile = f;
         _selectedFileBytes = sz;
+        _selectedUrl = null;
       });
     }
   }
@@ -325,9 +328,160 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     return msg;
   }
 
+  Future<void> _promptForUrl() async {
+    final controller = TextEditingController(text: _selectedUrl ?? '');
+    String? errorText;
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            16,
+            20,
+            MediaQuery.of(ctx).viewInsets.bottom + 20,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: MinutaColors.border,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  const Icon(Icons.link_rounded, color: MinutaColors.indigo, size: 22),
+                  const SizedBox(width: 8),
+                  Text(
+                    tr('Paste Video / Audio Link', 'Social Media / Audio Link ထည့်ပါ'),
+                    style: brandText(size: 16, weight: FontWeight.w700),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                tr(
+                  'YouTube, TikTok, Facebook or public audio links. If a platform blocks download, import the .mp4/.m4a file instead.',
+                  'YouTube, TikTok, Facebook သို့မဟုတ် public audio link ထည့်ပါ။ Platform က block ထားရင် .mp4/.m4a ဖိုင်ကို Import တင်ပါ။',
+                ),
+                style: brandText(size: 11.5, color: MinutaColors.textSecondary, height: 1.4),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                autofocus: true,
+                keyboardType: TextInputType.url,
+                decoration: InputDecoration(
+                  hintText: 'https://...',
+                  errorText: errorText,
+                  filled: true,
+                  fillColor: MinutaColors.bg,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide(color: MinutaColors.border),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide(color: MinutaColors.border),
+                  ),
+                  suffixIcon: IconButton(
+                    tooltip: tr('Paste', 'Paste လုပ်မည်'),
+                    icon: const Icon(Icons.content_paste_rounded, color: MinutaColors.indigo),
+                    onPressed: () async {
+                      final data = await Clipboard.getData(Clipboard.kTextPlain);
+                      if (data?.text != null && data!.text!.trim().isNotEmpty) {
+                        controller.text = data.text!.trim();
+                        setSheet(() => errorText = null);
+                      }
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () {
+                    final v = controller.text.trim();
+                    if (!v.startsWith('http://') && !v.startsWith('https://')) {
+                      setSheet(() => errorText = tr('Enter a valid http:// or https:// URL', 'http:// သို့မဟုတ် https:// ပါတဲ့ link ထည့်ပါ'));
+                      return;
+                    }
+                    Navigator.of(ctx).pop(v);
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: MinutaColors.indigo,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                  child: Text(
+                    tr('Use This Link', 'ဒီ Link သုံးမည်'),
+                    style: brandText(size: 14, weight: FontWeight.w700, color: Colors.white),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    controller.dispose();
+    if (picked != null && picked.isNotEmpty) {
+      setState(() {
+        _selectedUrl = picked;
+        _selectedFile = null;
+        _selectedFileBytes = 0;
+      });
+    }
+  }
+
+  Future<String> _createUrlJob(String url) async {
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      if (_passcode.trim().isNotEmpty) 'X-Passcode': _passcode.trim(),
+      if (_apiKey.trim().isNotEmpty) 'X-Gemini-Key': _apiKey.trim(),
+    };
+    final resp = await http
+        .post(
+          Uri.parse('${_cleanUrl(_backendUrl)}/api/jobs/from-url'),
+          headers: headers,
+          body: jsonEncode({
+            'url': url,
+            'mode': _mode,
+            'language': _outputLang,
+          }),
+        )
+        .timeout(const Duration(seconds: 30));
+    if (resp.statusCode >= 400) {
+      String detail = 'URL import failed (${resp.statusCode})';
+      try {
+        final j = jsonDecode(resp.body);
+        if (j is Map && j['detail'] != null) detail = j['detail'].toString();
+      } catch (_) {}
+      throw Exception(detail);
+    }
+    final data = jsonDecode(resp.body);
+    return (data['job_id'] ?? '').toString();
+  }
+
   Future<void> _processAudio() async {
-    if (_selectedFile == null) {
-      _showSnack(tr('Record or pick an audio file first.', 'အသံဖမ်းပါ သို့မဟုတ် အသံဖိုင်ရွေးပါ။'));
+    if (_selectedFile == null && (_selectedUrl == null || _selectedUrl!.isEmpty)) {
+      _showSnack(tr('Record, pick an audio file, or paste a link first.', 'အသံဖမ်းပါ၊ ဖိုင်ရွေးပါ သို့မဟုတ် link ထည့်ပါ။'));
       return;
     }
     final api = MinutaApiService(
@@ -335,9 +489,12 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       passcode: _passcode,
       apiKey: _apiKey,
     );
+    final isUrlJob = _selectedUrl != null && _selectedUrl!.isNotEmpty;
     setState(() {
       _isProcessing = true;
-      _statusText = tr('Uploading audio...', 'အသံဖိုင် ပို့နေပါသည်...');
+      _statusText = isUrlJob
+          ? tr('Fetching audio from link...', 'Link မှ အသံဖိုင် ဆွဲနေပါသည်...')
+          : tr('Uploading audio...', 'အသံဖိုင် ပို့နေပါသည်...');
       _statusSub = tr('Please keep this screen open', 'ခဏစောင့်ပေးပါ');
     });
 
@@ -345,11 +502,13 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       try {
         await WakelockPlus.enable();
       } catch (_) {}
-      final jobId = await api.createJob(
-        audioFile: _selectedFile!,
-        mode: _mode,
-        language: _outputLang,
-      );
+      final jobId = isUrlJob
+          ? await _createUrlJob(_selectedUrl!)
+          : await api.createJob(
+              audioFile: _selectedFile!,
+              mode: _mode,
+              language: _outputLang,
+            );
       var transientRetries = 0;
       while (true) {
         await Future.delayed(const Duration(seconds: 2));
@@ -379,10 +538,15 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
           rethrow;
         }
         final stage = job['stage'] as String? ?? '';
-        if (stage == 'failed') {
+        if (stage == 'failed' || stage == 'error') {
           throw Exception(job['error'] ?? 'Job failed');
         }
-        if (stage == 'splitting') {
+        if (stage == 'downloading') {
+          setState(() {
+            _statusText = tr('Downloading audio from link...', 'Link မှ အသံဖိုင် ဒေါင်းလုဒ်ဆွဲနေပါသည်...');
+            _statusSub = tr('Preparing media for transcription', 'စာသားပြောင်းရန် ပြင်ဆင်နေပါသည်');
+          });
+        } else if (stage == 'splitting') {
           setState(() {
             _statusText = tr('Preparing audio chunks...', 'အသံဖိုင် အပိုင်းခွဲနေပါသည်...');
             _statusSub = tr('Optimizing for accuracy', 'တိကျမှုအတွက် ပြင်ဆင်နေပါသည်');
@@ -443,7 +607,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     }
   }
 
-  static const String _appVersion = '1.0.3';
+  static const String _appVersion = '1.0.4';
 
   Future<void> _openExternalUrl(String rawUrl) async {
     final uri = Uri.tryParse(rawUrl.trim());
@@ -1025,7 +1189,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
   @override
   Widget build(BuildContext context) {
-    final canGenerate = !_isProcessing && !_isRecording && _selectedFile != null;
+    final canGenerate = !_isProcessing && !_isRecording && (_selectedFile != null || _selectedUrl != null);
 
     return Scaffold(
       body: SafeArea(
@@ -1204,8 +1368,10 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                         const SizedBox(height: 12),
                         _buildWaveform(),
                         const SizedBox(height: 20),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          spacing: 8,
+                          runSpacing: 8,
                           children: [
                             ElevatedButton.icon(
                               onPressed: _isProcessing ? null : _toggleRecord,
@@ -1213,28 +1379,41 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                                 backgroundColor: _isRecording ? MinutaColors.coral : MinutaColors.indigo,
                                 foregroundColor: Colors.white,
                                 elevation: 0,
-                                padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 13),
+                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                               ),
-                              icon: Icon(_isRecording ? Icons.stop_rounded : Icons.mic_rounded, size: 20),
+                              icon: Icon(_isRecording ? Icons.stop_rounded : Icons.mic_rounded, size: 19),
                               label: Text(
                                 _isRecording ? tr('Stop', 'ရပ်မည်') : tr('Record', 'အသံဖမ်းမည်'),
-                                style: brandText(size: 13.5, weight: FontWeight.w700, color: Colors.white),
+                                style: brandText(size: 13, weight: FontWeight.w700, color: Colors.white),
                               ),
                             ),
-                            const SizedBox(width: 12),
                             OutlinedButton.icon(
                               onPressed: _isRecording || _isProcessing ? null : _pickAudio,
                               style: OutlinedButton.styleFrom(
                                 foregroundColor: Colors.white,
                                 side: BorderSide(color: Colors.white.withValues(alpha: 0.24)),
-                                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                               ),
                               icon: const Icon(Icons.upload_file_rounded, size: 18),
                               label: Text(
                                 tr('Import', 'ဖိုင်ရွေး'),
-                                style: brandText(size: 13.5, weight: FontWeight.w600, color: Colors.white),
+                                style: brandText(size: 13, weight: FontWeight.w600, color: Colors.white),
+                              ),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: _isRecording || _isProcessing ? null : _promptForUrl,
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.white,
+                                side: BorderSide(color: Colors.white.withValues(alpha: 0.24)),
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                              ),
+                              icon: const Icon(Icons.link_rounded, size: 18),
+                              label: Text(
+                                tr('Link', 'Link'),
+                                style: brandText(size: 13, weight: FontWeight.w600, color: Colors.white),
                               ),
                             ),
                           ],
@@ -1355,6 +1534,54 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                                 : () => setState(() {
                                       _selectedFile = null;
                                       _selectedFileBytes = 0;
+                                    }),
+                            icon: const Icon(Icons.close_rounded, size: 20, color: MinutaColors.textSecondary),
+                          ),
+                        ],
+                      ),
+                    )
+                  else if (_selectedUrl != null)
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: MinutaColors.indigo.withValues(alpha: 0.35)),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: MinutaColors.indigoSoft,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Icon(Icons.link_rounded, color: MinutaColors.indigo, size: 22),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _selectedUrl!,
+                                  style: brandText(size: 12.5, weight: FontWeight.w700),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  tr('Ready to transcribe from link', 'Link မှ စာသားပြောင်းရန် အသင့်'),
+                                  style: brandText(size: 11.5, color: MinutaColors.emerald, weight: FontWeight.w600),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: _isProcessing
+                                ? null
+                                : () => setState(() {
+                                      _selectedUrl = null;
                                     }),
                             icon: const Icon(Icons.close_rounded, size: 20, color: MinutaColors.textSecondary),
                           ),
